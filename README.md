@@ -5,14 +5,25 @@ A browser extension to **control YouTube video quality, speed, and more with one
 ---
 
 ## ✨ Features
-- **Now playing**: title, channel, live progress and play/pause right in the popup
+- **Now playing**: title, channel and a smooth seek bar (click, drag or hover to preview the time)
 - **Quality ladder**: pick 144p to 4K from a signal-bar picker; resolutions the video doesn't offer are greyed out
-- **Playback speed**: 0.25x to 3x with a slider, ± steps and presets
-- **Volume boost**: up to 200%, amplified through Web Audio past 100%
+- **Playback speed**: 0.25x to 3x with a slider that snaps to presets, ± steps, presets and mouse wheel; speeds above 2x stick across videos
+- **Volume boost**: up to 200% through Web Audio, with a limiter so loud boosts don't distort
 - **Mini player** (Picture-in-Picture), also from the right-click menu on YouTube
-- **Theater mode**, **Auto HD** (always the best available quality) and **Skip ads** (experimental)
+- **Theater mode**, **Auto HD** (best quality once per video, never overriding a quality you picked) and **Skip ads** (experimental, with a skipped-ads counter)
+- Works on regular videos and **Shorts**
 - **Light / dark / system theme**
-- **Shortcuts** in the popup: `k` play/pause, `t` theater, `[` / `]` slower / faster
+- Click the speed or volume readout to reset it
+
+### ⌨️ Popup shortcuts
+| Key | Action |
+|-----|--------|
+| `K` / `Space` | Play / pause |
+| `J` / `L` | Back / forward 10 seconds |
+| `[` / `]` | Slower / faster (0.25x) |
+| `M` | Mute / unmute |
+| `T` | Theater mode |
+| `I` | Mini player |
 
 ---
 
@@ -46,7 +57,7 @@ scripts/background.js  Service worker: right-click Picture-in-Picture
 
 ### Previewing the popup UI
 Open `popup.html` from a local web server (for example `python3 -m http.server`) to see the UI with mock data.
-Add `?state=idle` to preview the "no video" screen.
+Add `?state=idle` to preview the "no video" screen, or `?state=nohome` for a YouTube page without a video.
 
 ---
 
