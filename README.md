@@ -5,25 +5,42 @@ A browser extension to **control YouTube video quality, speed, and more with one
 ---
 
 ## ✨ Features
+The popup has three tabs. The now-playing strip and seek bar stay on top of all of them.
+
+### 🎛 Controls
 - **Now playing**: title, channel and a smooth seek bar (click, drag or hover to preview the time)
 - **Quality ladder**: pick 144p to 4K from a signal-bar picker; resolutions the video doesn't offer are greyed out
 - **Playback speed**: 0.25x to 3x with a slider that snaps to presets, ± steps, presets and mouse wheel; speeds above 2x stick across videos
 - **Volume boost**: up to 200% through Web Audio, with a limiter so loud boosts don't distort
-- **Mini player** (Picture-in-Picture), also from the right-click menu on YouTube
-- **Theater mode**, **Auto HD** (best quality once per video, never overriding a quality you picked) and **Skip ads** (experimental, with a skipped-ads counter)
-- Works on regular videos and **Shorts**
-- **Light / dark / system theme**
-- Click the speed or volume readout to reset it
+- **Mini player**, **Theater mode**, **Auto HD** and **Skip ads** (experimental, with a skipped-ads counter)
+
+### 🧰 Tools (for professionals)
+- **Loop**: Off / A–B / whole video. Set A and B at the current moment; the loop region is drawn on the seek bar
+- **Capture & share**: copy the current frame straight into slides or docs, save it as PNG, or copy a link that starts at this exact moment
+- **Smart memory**: resume long videos where you left off (with a "Start over" button in the player), and remember your speed per channel
+- **Focus mode**: hide suggestions, comments, Shorts and end-screen cards
+
+### 📝 Notes
+- Each note is pinned to the moment you **start typing**, and the video can pause while you type
+- Click a note's time to jump back; notes are saved per video on your device
+- Export as **Markdown** (copy or download .md) with clickable `youtu.be/…?t=` links, ready for Notion, Obsidian or Docs
+
+Works on regular videos and **Shorts**, with a light / dark / system theme.
+See [ROADMAP.md](ROADMAP.md) for the research behind these features and what's next.
 
 ### ⌨️ Popup shortcuts
+Press `?` in the popup to see them all.
+
 | Key | Action |
 |-----|--------|
 | `K` / `Space` | Play / pause |
 | `J` / `L` | Back / forward 10 seconds |
 | `[` / `]` | Slower / faster (0.25x) |
 | `M` | Mute / unmute |
-| `T` | Theater mode |
-| `I` | Mini player |
+| `A` / `B` | Set loop start / end |
+| `S` | Copy the current frame |
+| `N` | New note |
+| `T` / `I` | Theater mode / mini player |
 
 ---
 

@@ -47,7 +47,37 @@ const el = {
   adsCount: $('#ads-count'),
   autoHDBtn: $('#auto-hd-btn'),
   sourceLink: $('#source-link'),
-  toast: $('#toast')
+  toast: $('#toast'),
+  // tabs
+  tabs: $$('.tab'),
+  views: { controls: $('#view-controls'), tools: $('#view-tools'), notes: $('#view-notes') },
+  tabNotesCount: $('#tab-notes-count'),
+  // tools
+  seekLoop: $('#seek-loop'),
+  loopModes: $$('[data-loop-mode]'),
+  loopA: $('#loop-a'),
+  loopB: $('#loop-b'),
+  loopAText: $('#loop-a-text'),
+  loopBText: $('#loop-b-text'),
+  loopClear: $('#loop-clear'),
+  keysSheet: $('#keys-sheet'),
+  versionText: $('#version-text'),
+  frameCopy: $('#frame-copy'),
+  frameSave: $('#frame-save'),
+  linkCopy: $('#link-copy'),
+  linkTime: $('#link-time'),
+  resumeSwitch: $('#resume-switch'),
+  channelSpeedSwitch: $('#channel-speed-switch'),
+  focusChips: $$('[data-focus]'),
+  // notes
+  noteStamp: $('#note-stamp'),
+  noteInput: $('#note-input'),
+  noteAutoPause: $('#note-autopause'),
+  noteList: $('#note-list'),
+  noteEmpty: $('#note-empty'),
+  notesCount: $('#notes-count'),
+  notesCopy: $('#notes-copy'),
+  notesDownload: $('#notes-download')
 };
 
 const heldUntil = {}; // control -> timestamp
@@ -56,6 +86,12 @@ const isHeld = (key) => (heldUntil[key] || 0) > Date.now();
 
 // Playback clock used to interpolate progress between polls.
 const clock = { time: 0, duration: 0, rate: 1, paused: true, at: 0 };
+const nowTime = () =>
+  Math.min(clock.duration || Infinity, clock.time + (clock.paused ? 0 : ((performance.now() - clock.at) / 1000) * clock.rate));
+
+// Latest video identity and loop state from the tab.
+const video = { id: '', title: '', author: '' };
+const loop = { a: null, b: null, enabled: false, repeat: false };
 let lastVolumeBeforeMute = 100;
 
 // ---------------------------------------------------------------------------
@@ -112,6 +148,9 @@ function createExtensionApi() {
     },
     getSettings: (defaults) => chrome.storage.sync.get(defaults),
     setSetting: (key, value) => chrome.storage.sync.set({ [key]: value }),
+    getLocal: (key) => chrome.storage.local.get(key).then((result) => result[key]),
+    setLocal: (key, value) =>
+      (value === undefined ? chrome.storage.local.remove(key) : chrome.storage.local.set({ [key]: value })),
     openYouTube: () => {
       chrome.tabs.create({ url: 'https://www.youtube.com/' });
       window.close();
@@ -123,13 +162,24 @@ function createExtensionApi() {
 function createPreviewApi() {
   const mode = new URLSearchParams(location.search).get('state');
   const store = { theme: 'system', skipAds: true, autoHD: true };
+  const local = {
+    'notes:prev1ew': {
+      title: 'Designing calm interfaces', author: 'Studio Notes',
+      items: [
+        { id: 'n1', t: 74, text: 'Rhythm: use a 4px baseline and stick to it' },
+        { id: 'n2', t: 251, text: 'Motion should explain state changes, never decorate' },
+        { id: 'n3', t: 298, text: 'Restraint checklist:\n1. one accent colour\n2. one display size' }
+      ]
+    }
+  };
   const state = {
     ok: true, hasVideo: mode !== 'nohome',
     title: 'Designing calm interfaces — a deep dive into motion, rhythm and restraint',
     author: 'Studio Notes', quality: 'hd1080',
     qualities: ['hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'],
     speed: 1, volume: 100, currentTime: 312, duration: 1645, paused: false,
-    theater: false, isWatch: true, pip: false, isAd: false, adsSkipped: 3
+    theater: false, isWatch: true, pip: false, isAd: false, adsSkipped: 3,
+    videoId: 'prev1ew', loop: { a: 240, b: 330, enabled: true }, repeat: false
   };
   let last = Date.now();
   const tick = () => {
@@ -147,7 +197,28 @@ function createPreviewApi() {
     setTheater: ({ value }) => { state.theater = value; return { ok: true }; },
     seek: ({ time }) => seekTo(Number(time)),
     seekBy: ({ delta }) => { tick(); return seekTo(state.currentTime + Number(delta)); },
-    togglePlay: () => { tick(); state.paused = !state.paused; return { ok: true, paused: state.paused }; }
+    togglePlay: () => { tick(); state.paused = !state.paused; return { ok: true, paused: state.paused }; },
+    setPaused: ({ value }) => { tick(); state.paused = !!value; return { ok: true, paused: state.paused }; },
+    setRepeat: ({ value }) => { state.repeat = !!value; return { ok: true, repeat: state.repeat }; },
+    setLoop: ({ a, b, enabled, clear }) => {
+      const l = state.loop;
+      if (clear) Object.assign(l, { a: null, b: null, enabled: false });
+      if (a !== undefined) l.a = a;
+      if (b !== undefined) l.b = b;
+      if (l.a !== null && l.b !== null && l.b < l.a) [l.a, l.b] = [l.b, l.a];
+      if (enabled !== undefined) l.enabled = !!enabled;
+      if (b != null && l.a !== null && enabled === undefined) l.enabled = true;
+      if (l.a === null || l.b === null) l.enabled = false;
+      return { ok: true, loop: { ...l } };
+    },
+    captureFrame: ({ mode }) => {
+      if (mode === 'save') return { ok: true };
+      const canvas = document.createElement('canvas');
+      canvas.width = 320; canvas.height = 180;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#e3262c'; ctx.fillRect(0, 0, 320, 180);
+      return { ok: true, dataUrl: canvas.toDataURL('image/png') };
+    }
   };
   return {
     connect: async () => (mode === 'idle' ? 'not-youtube' : 'ok'),
@@ -155,8 +226,10 @@ function createPreviewApi() {
     togglePip: async () => (state.pip = !state.pip),
     getSettings: async (defaults) => ({ ...defaults, ...store }),
     setSetting: async (key, value) => { store[key] = value; },
+    getLocal: async (key) => local[key],
+    setLocal: async (key, value) => { local[key] = value; },
     openYouTube: () => window.open('https://www.youtube.com/', '_blank'),
-    version: '1.2.0'
+    version: '1.3.0'
   };
 }
 
@@ -282,6 +355,9 @@ function renderProgress() {
   setText(el.time, duration ? `${formatTime(time)} / ${formatTime(duration)}` : '');
   setAttr(el.seek, 'aria-valuenow', String(Math.floor(time)));
   setAttr(el.seek, 'aria-valuetext', formatTime(time));
+  setText(el.linkTime, formatTime(time));
+  if (notes.draftTime === null) setText(el.noteStamp, formatTime(time));
+  if (loop.a !== null && loop.b === null) renderLoopRegion();
 }
 
 function animateProgress() {
@@ -309,6 +385,14 @@ function render(state) {
   if (state.isAd) setAppState('ad', state.adsSkipped && el.skipAdsBtn.getAttribute('aria-pressed') === 'true' ? 'Skipping ad' : 'Ad playing');
   else setAppState('live', state.paused ? 'Paused' : 'Live');
 
+  video.title = state.title || '';
+  video.author = state.author || '';
+  if (state.videoId && state.videoId !== video.id) {
+    video.id = state.videoId;
+    loadNotes(video.id);
+  }
+  if (!isHeld('loop') && state.loop) applyLoop({ ...state.loop, repeat: !!state.repeat });
+
   setText(el.title, state.title || 'Untitled video');
   el.title.title = state.title || '';
   setText(el.author, state.author || 'YouTube');
@@ -332,6 +416,281 @@ function render(state) {
   el.adsCount.hidden = skipped === 0;
   setText(el.adsCount, String(skipped));
   el.adsCount.title = `${skipped} ad${skipped === 1 ? '' : 's'} skipped in this tab`;
+}
+
+// ---------------------------------------------------------------------------
+// Tabs
+// ---------------------------------------------------------------------------
+function showView(name) {
+  if (!el.views[name]) name = 'controls';
+  el.tabs.forEach((tab) => {
+    const selected = tab.dataset.view === name;
+    setAttr(tab, 'aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  });
+  Object.entries(el.views).forEach(([key, view]) => { view.hidden = key !== name; });
+  try { localStorage.setItem('oneclickyt-tab', name); } catch { /* storage blocked */ }
+}
+
+function bindTabs() {
+  el.tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => showView(tab.dataset.view));
+    tab.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = el.tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + el.tabs.length) % el.tabs.length];
+      showView(next.dataset.view);
+      next.focus();
+    });
+  });
+  let saved = 'controls';
+  try { saved = localStorage.getItem('oneclickyt-tab') || 'controls'; } catch { /* storage blocked */ }
+  showView(saved);
+}
+
+// ---------------------------------------------------------------------------
+// A–B loop
+// ---------------------------------------------------------------------------
+function renderLoopRegion() {
+  const { duration } = clock;
+  if (loop.a === null || !duration) {
+    el.seekLoop.hidden = true;
+    return;
+  }
+  const end = loop.b ?? Math.max(loop.a, nowTime());
+  el.seekLoop.hidden = false;
+  el.seekLoop.style.left = `${(loop.a / duration) * 100}%`;
+  el.seekLoop.style.width = `max(2px, ${((end - loop.a) / duration) * 100}%)`;
+  el.seekLoop.classList.toggle('on', loop.enabled);
+}
+
+function applyLoop(next) {
+  Object.assign(loop, {
+    a: next.a ?? null,
+    b: next.b ?? null,
+    enabled: !!next.enabled,
+    repeat: next.repeat ?? loop.repeat
+  });
+  const { a, b } = loop;
+  setText(el.loopAText, a === null ? 'Set start' : formatTime(a));
+  setText(el.loopBText, b === null ? 'Set end' : formatTime(b));
+  el.loopA.classList.toggle('set', a !== null);
+  el.loopB.classList.toggle('set', b !== null);
+  const mode = loop.repeat ? 'all' : loop.enabled ? 'ab' : 'off';
+  el.loopModes.forEach((btn) => setPressed(btn, btn.dataset.loopMode === mode));
+  renderLoopRegion();
+}
+
+async function setLoopMode(mode) {
+  if (mode === 'ab' && (loop.a === null || loop.b === null)) {
+    toast('Set A and B first', { error: true });
+    return;
+  }
+  hold('loop');
+  const [loopResponse, repeatResponse] = await Promise.all([
+    command('setLoop', { enabled: mode === 'ab' }),
+    command('setRepeat', { value: mode === 'all' })
+  ]);
+  if (!loopResponse?.loop || !repeatResponse) return;
+  applyLoop({ ...loopResponse.loop, repeat: repeatResponse.repeat });
+  toast({ off: 'Loop off', ab: `Looping ${formatTime(loop.a)} → ${formatTime(loop.b)}`, all: 'Repeating the whole video' }[mode]);
+}
+
+async function updateLoop(change, message) {
+  hold('loop');
+  const response = await command('setLoop', change);
+  if (!response?.loop) return;
+  if (response.loop.enabled && loop.repeat) await command('setRepeat', { value: false });
+  applyLoop({ ...response.loop, repeat: response.loop.enabled ? false : loop.repeat });
+  if (message) toast(message(response.loop));
+}
+
+function setLoopPoint(point) {
+  const time = Math.round(nowTime() * 10) / 10;
+  updateLoop({ [point]: time }, (l) =>
+    l.enabled ? `Looping ${formatTime(l.a)} → ${formatTime(l.b)}` : `${point.toUpperCase()} set at ${formatTime(time)}`);
+}
+
+// ---------------------------------------------------------------------------
+// Capture & share
+// ---------------------------------------------------------------------------
+async function copyFrame() {
+  const response = await command('captureFrame', { mode: 'copy' }, 'Couldn’t capture this frame');
+  if (!response?.dataUrl) return;
+  try {
+    const blob = await (await fetch(response.dataUrl)).blob();
+    await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+    toast(`Frame at ${formatTime(nowTime())} copied`);
+  } catch {
+    toast('Clipboard blocked — try Save PNG', { error: true });
+  }
+}
+
+async function saveFrame() {
+  if (await command('captureFrame', { mode: 'save' }, 'Couldn’t capture this frame')) toast('Frame saved to Downloads');
+}
+
+const momentLink = (seconds) => `https://youtu.be/${video.id}?t=${Math.floor(seconds)}`;
+
+async function copyText(text, message) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(message);
+  } catch {
+    toast('Clipboard blocked', { error: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Timestamped notes (stored per video in chrome.storage.local)
+// ---------------------------------------------------------------------------
+const notes = { key: null, items: [], draftTime: null, resumeAfter: false };
+
+async function loadNotes(id) {
+  notes.key = id ? `notes:${id}` : null;
+  const data = notes.key ? await api.getLocal(notes.key) : null;
+  notes.items = data?.items || [];
+  renderNotes();
+}
+
+function saveNotes() {
+  if (!notes.key) return;
+  api.setLocal(notes.key, notes.items.length
+    ? { title: video.title, author: video.author, updatedAt: Date.now(), items: notes.items }
+    : undefined);
+}
+
+function renderNotes() {
+  const items = [...notes.items].sort((x, y) => x.t - y.t);
+  const fragment = document.createDocumentFragment();
+  for (const note of items) {
+    const li = document.createElement('li');
+    li.className = 'note';
+    const time = document.createElement('button');
+    time.type = 'button';
+    time.className = 'note-time';
+    time.textContent = formatTime(note.t);
+    time.title = 'Jump to this moment';
+    time.addEventListener('click', () => seekTo(note.t));
+    const text = document.createElement('p');
+    text.className = 'note-text';
+    text.textContent = note.text;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'note-del';
+    del.setAttribute('aria-label', `Delete note at ${formatTime(note.t)}`);
+    del.innerHTML = '<svg><use href="#i-x"/></svg>';
+    del.addEventListener('click', () => {
+      notes.items = notes.items.filter((n) => n.id !== note.id);
+      saveNotes();
+      renderNotes();
+      toast('Note deleted');
+    });
+    li.append(time, text, del);
+    fragment.append(li);
+  }
+  el.noteList.replaceChildren(fragment);
+  const count = items.length;
+  el.noteEmpty.hidden = count > 0;
+  setText(el.notesCount, String(count));
+  setText(el.tabNotesCount, String(count));
+  el.tabNotesCount.hidden = count === 0;
+  el.notesCopy.disabled = count === 0;
+  el.notesDownload.disabled = count === 0;
+}
+
+async function setPaused(value) {
+  const response = await command('setPaused', { value });
+  if (!response) return;
+  clock.time = nowTime();
+  clock.at = performance.now();
+  clock.paused = !!value;
+  el.now.classList.toggle('playing', !value);
+}
+
+function startDraft() {
+  if (notes.draftTime !== null) return;
+  notes.draftTime = Math.floor(nowTime());
+  setText(el.noteStamp, formatTime(notes.draftTime));
+  if (el.noteAutoPause.checked && !clock.paused) {
+    notes.resumeAfter = true;
+    setPaused(true);
+  }
+}
+
+function endDraft() {
+  notes.draftTime = null;
+  if (notes.resumeAfter) setPaused(false);
+  notes.resumeAfter = false;
+}
+
+function commitNote() {
+  const text = el.noteInput.value.trim();
+  if (!text || !video.id) return;
+  notes.items.push({ id: crypto.randomUUID(), t: notes.draftTime ?? Math.floor(nowTime()), text });
+  saveNotes();
+  renderNotes();
+  el.noteInput.value = '';
+  toast(`Note pinned at ${formatTime(notes.draftTime ?? nowTime())}`);
+  endDraft();
+}
+
+function notesMarkdown() {
+  const items = [...notes.items].sort((x, y) => x.t - y.t);
+  return [
+    `# ${video.title || 'YouTube video'}`,
+    '',
+    `${video.author ? `${video.author} · ` : ''}https://youtu.be/${video.id}`,
+    '',
+    ...items.map((n) => `- [${formatTime(n.t)}](${momentLink(n.t)}) ${n.text.replace(/\n/g, '\n  ')}`),
+    ''
+  ].join('\n');
+}
+
+function downloadNotes() {
+  const name = (video.title || 'notes').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80);
+  const url = URL.createObjectURL(new Blob([notesMarkdown()], { type: 'text/markdown' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${name} — notes.md`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('Notes downloaded');
+}
+
+function bindNotes() {
+  try { el.noteAutoPause.checked = localStorage.getItem('oneclickyt-note-autopause') !== 'false'; } catch { /* storage blocked */ }
+  el.noteAutoPause.addEventListener('change', () => {
+    try { localStorage.setItem('oneclickyt-note-autopause', String(el.noteAutoPause.checked)); } catch { /* storage blocked */ }
+  });
+
+  el.noteInput.addEventListener('input', () => {
+    if (el.noteInput.value.trim()) startDraft();
+  });
+  el.noteInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      commitNote();
+    } else if (event.key === 'Escape' && el.noteInput.value) {
+      event.preventDefault();
+      el.noteInput.value = '';
+      endDraft();
+    }
+  });
+  el.noteInput.addEventListener('blur', () => {
+    if (!el.noteInput.value.trim() && notes.draftTime !== null) endDraft();
+  });
+  // Re-pin the draft to the current moment.
+  el.noteStamp.addEventListener('click', () => {
+    if (notes.draftTime === null) return;
+    notes.draftTime = Math.floor(nowTime());
+    setText(el.noteStamp, formatTime(notes.draftTime));
+    el.noteInput.focus();
+  });
+
+  el.notesCopy.addEventListener('click', () => copyText(notesMarkdown(), 'Notes copied as Markdown'));
+  el.notesDownload.addEventListener('click', downloadNotes);
 }
 
 // ---------------------------------------------------------------------------
@@ -528,8 +887,51 @@ function bindControls(settings) {
     });
   });
 
+  // Tools
+  el.loopA.addEventListener('click', () => setLoopPoint('a'));
+  el.loopB.addEventListener('click', () => setLoopPoint('b'));
+  el.loopModes.forEach((btn) => btn.addEventListener('click', () => setLoopMode(btn.dataset.loopMode)));
+  el.loopClear.addEventListener('click', () => updateLoop({ clear: true }, () => 'Loop points cleared'));
+  el.frameCopy.addEventListener('click', copyFrame);
+  el.frameSave.addEventListener('click', saveFrame);
+  el.linkCopy.addEventListener('click', () => {
+    const t = nowTime();
+    copyText(momentLink(t), `Link copied · starts at ${formatTime(t)}`);
+  });
+
+  [[el.resumeSwitch, 'resume', 'Resume'], [el.channelSpeedSwitch, 'channelSpeed', 'Speed per channel']].forEach(([sw, key, label]) => {
+    setAttr(sw, 'aria-checked', String(!!settings[key]));
+    sw.addEventListener('click', () => {
+      settings[key] = !settings[key];
+      setAttr(sw, 'aria-checked', String(settings[key]));
+      api.setSetting(key, settings[key]);
+      toast(`${label} ${settings[key] ? 'on' : 'off'}`);
+    });
+  });
+
+  el.focusChips.forEach((chip) => {
+    const key = chip.dataset.focus;
+    setPressed(chip, settings.focus?.[key]);
+    chip.addEventListener('click', () => {
+      settings.focus = { ...settings.focus, [key]: !settings.focus?.[key] };
+      setPressed(chip, settings.focus[key]);
+      api.setSetting('focus', settings.focus);
+      toast(`${chip.textContent} ${settings.focus[key] ? 'hidden' : 'shown'}`);
+    });
+  });
+
+  bindNotes();
+
   // Keyboard shortcuts, mirroring YouTube's own where they exist.
   const shortcuts = {
+    '?': () => el.keysSheet.togglePopover(),
+    a: () => setLoopPoint('a'),
+    b: () => setLoopPoint('b'),
+    s: copyFrame,
+    n: () => {
+      showView('notes');
+      el.noteInput.focus();
+    },
     k: togglePlay,
     ' ': togglePlay,
     j: () => seekBy(-10),
@@ -545,7 +947,7 @@ function bindControls(settings) {
   document.addEventListener('keydown', (event) => {
     if (el.app.dataset.state === 'idle' || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.matches('input')) return;
+    if (target?.matches('input, textarea')) return;
     // Let Space activate a focused button instead of toggling playback.
     if (event.key === ' ' && target?.matches('button, [role="slider"]')) return;
     const action = shortcuts[event.key.toLowerCase()];
@@ -568,12 +970,17 @@ async function poll() {
 
 (async function init() {
   el.sourceLink.title = `OneClickYT v${api.version}`;
+  el.versionText.textContent = `OneClickYT v${api.version}`;
   // Settings and the tab connection don't depend on each other: load both at once.
   const [settings, connection] = await Promise.all([
-    api.getSettings({ theme: 'system', skipAds: false, autoHD: false }),
+    api.getSettings({
+      theme: 'system', skipAds: false, autoHD: false, resume: true, channelSpeed: false,
+      focus: { recs: false, comments: false, shorts: false, endcards: false }
+    }),
     api.connect()
   ]);
   applyTheme(settings.theme);
+  bindTabs();
   bindControls(settings);
 
   if (connection === 'not-youtube') {

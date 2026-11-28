@@ -1,10 +1,17 @@
 // Isolated-world content script. Owns the message protocol with the popup,
-// the volume-boost audio graph, and the background features (skip ads, auto HD,
-// sticky fast speeds). Guarded so a second injection doesn't double-register.
+// the volume-boost audio graph, and the background features: skip ads, auto HD,
+// sticky / per-channel speed, resume, A–B loop, frame capture and focus mode.
+// Guarded so a second injection doesn't double-register.
 if (!globalThis.__oneClickYTContent) {
   globalThis.__oneClickYTContent = true;
 
-  const settings = { skipAds: false, autoHD: false };
+  const settings = {
+    skipAds: false,
+    autoHD: false,
+    resume: true,
+    channelSpeed: false,
+    focus: { recs: false, comments: false, shorts: false, endcards: false }
+  };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const isShorts = () => location.pathname.startsWith('/shorts/');
 
@@ -12,6 +19,13 @@ if (!globalThis.__oneClickYTContent) {
     (isShorts() && document.getElementById('shorts-player')) || document.getElementById('movie_player');
 
   const getVideo = () => getPlayerEl()?.querySelector('video') || document.querySelector('video');
+
+  function currentVideoId() {
+    if (isShorts()) return location.pathname.split('/')[2] || null;
+    return new URLSearchParams(location.search).get('v');
+  }
+
+  const isAdShowing = () => !!getPlayerEl()?.classList.contains('ad-showing');
 
   // ---- Bridge to the MAIN-world player API --------------------------------
   let nextId = 0;
@@ -40,6 +54,88 @@ if (!globalThis.__oneClickYTContent) {
       );
     });
   }
+
+  // ---- Page styles: focus mode + in-player toast -------------------------------
+  const style = document.createElement('style');
+  style.id = 'oneclickyt-style';
+  style.textContent = `
+    html[data-ocyt-recs] ytd-browse[page-subtype="home"] ytd-rich-grid-renderer,
+    html[data-ocyt-recs] ytd-watch-flexy #related,
+    html[data-ocyt-recs] ytd-watch-next-secondary-results-renderer,
+    html[data-ocyt-recs] .ytp-autonav-endscreen-countdown-overlay { display: none !important; }
+
+    html[data-ocyt-comments] ytd-watch-flexy #comments,
+    html[data-ocyt-comments] ytd-comments#comments { display: none !important; }
+
+    html[data-ocyt-shorts] ytd-reel-shelf-renderer,
+    html[data-ocyt-shorts] ytd-rich-shelf-renderer[is-shorts],
+    html[data-ocyt-shorts] ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]),
+    html[data-ocyt-shorts] grid-shelf-view-model:has(ytm-shorts-lockup-view-model),
+    html[data-ocyt-shorts] ytd-video-renderer:has(a[href^="/shorts/"]),
+    html[data-ocyt-shorts] ytd-guide-entry-renderer:has(a[title="Shorts"]),
+    html[data-ocyt-shorts] ytd-mini-guide-entry-renderer[aria-label="Shorts"] { display: none !important; }
+
+    html[data-ocyt-endcards] .ytp-ce-element,
+    html[data-ocyt-endcards] .ytp-endscreen-content,
+    html[data-ocyt-endcards] .ytp-cards-teaser { display: none !important; }
+
+    .oneclickyt-toast {
+      position: absolute; left: 50%; top: 16px; z-index: 70;
+      translate: -50% 0; display: flex; align-items: center; gap: 12px;
+      padding: 8px 8px 8px 14px; border-radius: 10px;
+      font: 500 13px/1.3 Roboto, system-ui, sans-serif; color: #fff;
+      background: rgb(15 15 18 / .88); box-shadow: 0 8px 24px rgb(0 0 0 / .35);
+      transition: opacity .25s, translate .25s; pointer-events: auto;
+    }
+    .oneclickyt-toast[hidden] { display: flex !important; opacity: 0; translate: -50% -8px; pointer-events: none; }
+    .oneclickyt-toast button {
+      font: 600 12px/1 Roboto, system-ui, sans-serif; color: #fff; cursor: pointer;
+      padding: 7px 10px; border: 0; border-radius: 7px; background: #ff3b3f;
+    }
+  `;
+  (document.head || document.documentElement).appendChild(style);
+
+  function applyFocus() {
+    const root = document.documentElement;
+    for (const key of ['recs', 'comments', 'shorts', 'endcards']) {
+      root.toggleAttribute(`data-ocyt-${key}`, !!settings.focus?.[key]);
+    }
+  }
+
+  let toastTimer = null;
+  function showPlayerToast(text, actionLabel, onAction) {
+    const player = getPlayerEl();
+    if (!player) return;
+    let toast = player.querySelector('.oneclickyt-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.className = 'oneclickyt-toast';
+      toast.hidden = true;
+      player.appendChild(toast);
+    }
+    const label = document.createElement('span');
+    label.textContent = text;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = actionLabel;
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      onAction();
+      toast.hidden = true;
+    });
+    toast.replaceChildren(label, button);
+    requestAnimationFrame(() => { toast.hidden = false; });
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 7000);
+  }
+
+  const formatTime = (seconds) => {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  };
 
   // ---- Volume boost ---------------------------------------------------------
   // Web Audio gain above 100%, followed by a limiter so loud boosts don't clip.
@@ -108,34 +204,183 @@ if (!globalThis.__oneClickYTContent) {
     return { ok: true, blocked: value > 100 && !boosted };
   }
 
-  // ---- Speed (rates above 2x are re-applied on each new video) ---------------
+  // ---- Speed: sticky fast rates and per-channel memory ------------------------
   let desiredRate = null;
   let selfRateChange = false;
   let videoStartedAt = 0;
 
-  async function setSpeed(rate) {
+  async function currentChannel() {
+    return (await callPlayer('getState'))?.author || null;
+  }
+
+  async function rememberChannelSpeed(rate) {
+    if (!settings.channelSpeed) return;
+    const channel = await currentChannel();
+    if (!channel) return;
+    const { channelSpeeds = {} } = await chrome.storage.local.get('channelSpeeds');
+    if (rate === 1) delete channelSpeeds[channel];
+    else channelSpeeds[channel] = rate;
+    chrome.storage.local.set({ channelSpeeds });
+  }
+
+  async function setSpeed(rate, { remember = false } = {}) {
     desiredRate = rate;
     selfRateChange = true;
     const ok = !!(await callPlayer('setSpeed', rate));
     setTimeout(() => { selfRateChange = false; }, 100);
+    if (ok && remember) rememberChannelSpeed(rate);
     return ok;
   }
-
-  document.addEventListener('loadeddata', (event) => {
-    if (event.target !== getVideo()) return;
-    videoStartedAt = Date.now();
-    if (desiredRate > 2 && !adActive) {
-      setTimeout(() => { if (!adActive) setSpeed(desiredRate); }, 300);
-    }
-  }, true);
 
   // A speed change made in YouTube's own menu becomes the new preference,
   // ignoring the resets YouTube does itself when a video starts.
   document.addEventListener('ratechange', (event) => {
     const video = event.target;
     if (video !== getVideo() || selfRateChange || adActive) return;
-    if (Date.now() - videoStartedAt > 2000) desiredRate = video.playbackRate;
+    if (Date.now() - videoStartedAt > 2000) {
+      desiredRate = video.playbackRate;
+      rememberChannelSpeed(video.playbackRate);
+    }
   }, true);
+
+  // ---- Resume where you left off ------------------------------------------------
+  const RESUME_MIN_DURATION = 300; // only for videos of 5 minutes or more
+  const RESUME_LIMIT = 300; // keep this many videos
+  let lastResumeSave = 0;
+
+  async function savePosition() {
+    const video = getVideo();
+    const id = currentVideoId();
+    if (!settings.resume || !id || isShorts() || isAdShowing() || !video) return;
+    if (!(video.duration >= RESUME_MIN_DURATION)) return;
+    const { resumePositions = {} } = await chrome.storage.local.get('resumePositions');
+    if (video.currentTime < 15 || video.currentTime > video.duration - 20) {
+      if (!(id in resumePositions)) return;
+      delete resumePositions[id];
+    } else {
+      resumePositions[id] = { t: Math.floor(video.currentTime), at: Date.now() };
+      const ids = Object.keys(resumePositions);
+      if (ids.length > RESUME_LIMIT) {
+        ids.sort((a, b) => resumePositions[a].at - resumePositions[b].at)
+          .slice(0, ids.length - RESUME_LIMIT)
+          .forEach((old) => delete resumePositions[old]);
+      }
+    }
+    chrome.storage.local.set({ resumePositions });
+  }
+
+  document.addEventListener('timeupdate', (event) => {
+    if (event.target !== getVideo() || Date.now() - lastResumeSave < 5000) return;
+    lastResumeSave = Date.now();
+    savePosition();
+  }, true);
+  document.addEventListener('pause', (event) => {
+    if (event.target === getVideo()) savePosition();
+  }, true);
+
+  async function maybeResume(video, id) {
+    if (!settings.resume || isShorts() || new URLSearchParams(location.search).has('t')) return;
+    if (!(video.duration >= RESUME_MIN_DURATION)) return;
+    const { resumePositions = {} } = await chrome.storage.local.get('resumePositions');
+    const saved = resumePositions[id];
+    if (!saved || saved.t < 15 || Math.abs(video.currentTime - saved.t) < 5) return;
+    video.currentTime = saved.t;
+    showPlayerToast(`Resumed at ${formatTime(saved.t)}`, 'Start over', () => { video.currentTime = 0; });
+  }
+
+  // Runs once per video, after any pre-roll ad: resume + channel speed + sticky fast speed.
+  let preparedFor = null;
+  async function prepareVideo() {
+    const video = getVideo();
+    const id = currentVideoId();
+    if (!video || !id || id === preparedFor || isAdShowing() || !(video.duration > 0)) return;
+    preparedFor = id;
+    videoStartedAt = Date.now();
+    resetLoopFor(id);
+
+    await maybeResume(video, id);
+
+    let rate = null;
+    if (settings.channelSpeed) {
+      const channel = await currentChannel();
+      const { channelSpeeds = {} } = await chrome.storage.local.get('channelSpeeds');
+      rate = channel ? channelSpeeds[channel] ?? null : null;
+    }
+    if (rate === null && desiredRate > 2) rate = desiredRate;
+    if (rate !== null && Math.abs(video.playbackRate - rate) > 0.001) await setSpeed(rate);
+  }
+
+  document.addEventListener('loadeddata', (event) => {
+    if (event.target === getVideo()) setTimeout(prepareVideo, 300);
+  }, true);
+
+  // ---- A–B loop and repeat --------------------------------------------------------
+  const loop = { a: null, b: null, enabled: false, videoId: null };
+  let loopTimer = null;
+
+  function syncLoopTimer() {
+    clearInterval(loopTimer);
+    loopTimer = null;
+    if (loop.enabled && loop.a !== null && loop.b !== null && loop.b > loop.a) {
+      loopTimer = setInterval(() => {
+        const video = getVideo();
+        if (!video || isAdShowing()) return;
+        if (video.currentTime >= loop.b || video.ended) {
+          video.currentTime = loop.a;
+          if (video.paused) video.play();
+        }
+      }, 100);
+    }
+  }
+
+  function resetLoopFor(id) {
+    if (loop.videoId === id) return;
+    Object.assign(loop, { a: null, b: null, enabled: false, videoId: id });
+    syncLoopTimer();
+  }
+
+  function setLoop({ a, b, enabled, clear }) {
+    resetLoopFor(currentVideoId());
+    if (clear) Object.assign(loop, { a: null, b: null, enabled: false });
+    if (a !== undefined) loop.a = a === null ? null : Math.max(0, Number(a));
+    if (b !== undefined) loop.b = b === null ? null : Math.max(0, Number(b));
+    if (loop.a !== null && loop.b !== null && loop.b < loop.a) [loop.a, loop.b] = [loop.b, loop.a];
+    if (enabled !== undefined) loop.enabled = !!enabled;
+    // Setting B after A turns the loop on, which is what people expect.
+    if (b !== undefined && b !== null && loop.a !== null && enabled === undefined) loop.enabled = true;
+    if (loop.a === null || loop.b === null) loop.enabled = false;
+    syncLoopTimer();
+    const video = getVideo();
+    if (loop.enabled && video && (video.currentTime < loop.a || video.currentTime > loop.b)) {
+      video.currentTime = loop.a;
+    }
+    return { ok: true, loop: { a: loop.a, b: loop.b, enabled: loop.enabled } };
+  }
+
+  // ---- Frame capture ------------------------------------------------------------------
+  async function captureFrame({ mode }) {
+    const video = getVideo();
+    if (!video?.videoWidth) return { ok: false };
+    const scale = mode === 'copy' ? Math.min(1, 1920 / video.videoWidth) : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    if (mode === 'copy') return { ok: true, dataUrl: canvas.toDataURL('image/png') };
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return { ok: false };
+    const title = ((await callPlayer('getState'))?.title || document.title.replace(/ - YouTube$/, '') || 'frame')
+      .replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${title} — ${formatTime(video.currentTime).replace(/:/g, '-')}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return { ok: true };
+  }
 
   // ---- Theater mode ---------------------------------------------------------
   const isTheater = () => !!document.querySelector('ytd-watch-flexy[theater]');
@@ -172,7 +417,7 @@ if (!globalThis.__oneClickYTContent) {
   }
 
   function onPlayerClassChange() {
-    const showing = !!getPlayerEl()?.classList.contains('ad-showing');
+    const showing = isAdShowing();
     if (showing && !adActive && settings.skipAds) {
       adActive = true;
       adsSkipped += 1;
@@ -189,6 +434,9 @@ if (!globalThis.__oneClickYTContent) {
         video.playbackRate = desiredRate ?? (adRestore.rate === 16 ? 1 : adRestore.rate);
       }
       adRestore = null;
+    }
+    if (!showing) {
+      prepareVideo();
       applyAutoHD();
     }
   }
@@ -225,7 +473,9 @@ if (!globalThis.__oneClickYTContent) {
   }
 
   document.addEventListener('playing', (event) => {
-    if (event.target === getVideo()) applyAutoHD();
+    if (event.target !== getVideo()) return;
+    applyAutoHD();
+    prepareVideo();
   }, true);
 
   document.addEventListener('yt-navigate-finish', () => {
@@ -240,10 +490,12 @@ if (!globalThis.__oneClickYTContent) {
     const player = (await callPlayer('getState')) || {};
     const baseVolume = Number.isFinite(player.volume) ? player.volume : Math.round(video.volume * 100);
     const muted = player.muted ?? video.muted;
+    const id = currentVideoId();
+    const loopState = loop.videoId === id ? loop : { a: null, b: null, enabled: false };
     return {
       ok: true,
       hasVideo: true,
-      videoId: player.videoId || '',
+      videoId: player.videoId || id || '',
       title: player.title || document.title.replace(/ - YouTube$/, ''),
       author: player.author || '',
       quality: player.quality || null,
@@ -258,26 +510,32 @@ if (!globalThis.__oneClickYTContent) {
       isShorts: isShorts(),
       pip: document.pictureInPictureElement === video,
       isAd: !!player.isAd,
-      adsSkipped
+      adsSkipped,
+      loop: { a: loopState.a, b: loopState.b, enabled: loopState.enabled },
+      repeat: video.loop
     };
   }
 
   // ---- Settings ------------------------------------------------------------------
   chrome.storage.sync.get(settings, (stored) => {
     Object.assign(settings, stored);
+    applyFocus();
     watchPlayer();
     applyAutoHD();
+    prepareVideo();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') return;
+    for (const [key, { newValue }] of Object.entries(changes)) {
+      if (key in settings) settings[key] = newValue ?? settings[key];
+    }
+    if (changes.focus) applyFocus();
     if (changes.skipAds) {
-      settings.skipAds = !!changes.skipAds.newValue;
       watchPlayer();
       onPlayerClassChange();
     }
     if (changes.autoHD) {
-      settings.autoHD = !!changes.autoHD.newValue;
       hdAppliedFor = null;
       applyAutoHD();
     }
@@ -300,11 +558,26 @@ if (!globalThis.__oneClickYTContent) {
       manualQualityFor = state?.videoId || null;
       return { ok: !!(await callPlayer('setQuality', quality)) };
     },
-    setSpeed: async ({ speed }) => ({ ok: await setSpeed(Number(speed)) }),
+    setSpeed: async ({ speed }) => ({ ok: await setSpeed(Number(speed), { remember: true }) }),
     setVolume: ({ volume }) => setVolume(volume),
     setTheater: ({ value }) => ({ ok: setTheater(!!value) }),
     seek: ({ time }) => seekTo(Number(time)),
     seekBy: ({ delta }) => seekTo((getVideo()?.currentTime || 0) + Number(delta)),
+    setLoop: (request) => setLoop(request),
+    setRepeat: ({ value }) => {
+      const video = getVideo();
+      if (!video) return { ok: false };
+      video.loop = !!value;
+      return { ok: true, repeat: video.loop };
+    },
+    captureFrame,
+    setPaused: ({ value }) => {
+      const video = getVideo();
+      if (!video) return { ok: false };
+      if (value) video.pause();
+      else video.play();
+      return { ok: true, paused: !!value };
+    },
     togglePlay: () => {
       const video = getVideo();
       if (!video) return { ok: false };
