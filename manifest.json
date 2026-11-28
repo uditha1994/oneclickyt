@@ -3,7 +3,7 @@
     "name": "OneClickYT",
     "version": "1.1.0",
     "description": "Enhance your YouTube experience with one-click controls",
-    "minimum_chrome_version": "111",
+    "minimum_chrome_version": "123",
     "icons": {
         "16": "assets/icon16.png",
         "48": "assets/icon48.png",

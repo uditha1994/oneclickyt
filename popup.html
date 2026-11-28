@@ -6,135 +6,145 @@
   <title>OneClickYT</title>
   <link rel="stylesheet" href="styles/popup.css">
   <link rel="stylesheet" href="styles/animations.css">
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 </head>
 <body>
-  <div class="app-container">
-    <header class="app-header">
-      <div class="logo">
-        <i class="fab fa-youtube"></i>
-        <h1>OneClickYT</h1>
+  <!-- Icon sprite: inline so the popup opens instantly and works offline -->
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-logo" viewBox="0 0 24 24"><rect x="1.5" y="4" width="21" height="16" rx="5" fill="currentColor"/><path d="M10 8.6v6.8l5.6-3.4z" fill="var(--logo-glyph)"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1z" fill="currentColor"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><rect x="12" y="11.5" width="7" height="5.5" rx="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-theater" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="1.5" y="6.5" width="21" height="11" rx="2.5"/><path d="M5 10l-1.5 2L5 14M19 10l1.5 2L19 14"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24" fill="currentColor"><path d="M4 6.2v11.6L12.5 12zM12 6.2v11.6L20.5 12z"/><rect x="19.5" y="6" width="2.5" height="12" rx="1"/></symbol>
+    <symbol id="i-hd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6.5 9v6M10 9v6M6.5 12H10M13.5 9v6h1.8a3 3 0 0 0 0-6z"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 12h12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 12h12M12 6v12"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5A10.5 10.5 0 0 0 8.7 22c.5.1.7-.2.7-.5v-1.8c-2.9.6-3.5-1.4-3.5-1.4-.5-1.2-1.2-1.5-1.2-1.5-1-.7.1-.7.1-.7 1 .1 1.6 1.1 1.6 1.1.9 1.6 2.5 1.1 3.1.9.1-.7.4-1.1.7-1.4-2.3-.3-4.8-1.2-4.8-5.2 0-1.1.4-2.1 1.1-2.8-.1-.3-.5-1.4.1-2.8 0 0 .9-.3 2.9 1.1a10 10 0 0 1 5.2 0c2-1.4 2.9-1.1 2.9-1.1.6 1.4.2 2.5.1 2.8.7.7 1.1 1.7 1.1 2.8 0 4-2.5 4.9-4.8 5.2.4.3.7 1 .7 1.9v2.9c0 .3.2.6.7.5A10.5 10.5 0 0 0 12 1.5z"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  </svg>
+
+  <div class="app" data-state="loading">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark"><use href="#i-logo"/></svg>
+        <span class="brand-name">OneClick<b>YT</b></span>
       </div>
-      <div class="theme-toggle">
-        <input type="checkbox" id="dark-mode-toggle" class="toggle-checkbox">
-        <label for="dark-mode-toggle" class="toggle-label">
-          <span class="toggle-ball"></span>
-        </label>
+      <div class="topbar-actions">
+        <span class="status" id="status" role="status">
+          <span class="status-dot"></span><span class="status-text">Connecting</span>
+        </span>
+        <button class="icon-btn" id="theme-btn" type="button" title="Theme: system" aria-label="Theme: system">
+          <svg><use href="#i-auto"/></svg>
+        </button>
       </div>
     </header>
 
-    <main class="main-content">
-      <section class="control-section">
-        <h2 class="section-title">Quick Controls</h2>
-        
-        <div class="control-grid">
-          <!-- Quality Controls -->
-          <div class="control-card" id="quality-control">
-            <div class="control-icon">
-              <i class="fas fa-video"></i>
-            </div>
-            <h3>Quality</h3>
-            <div class="control-options">
-              <button class="option-btn" data-quality="144p">144p</button>
-              <button class="option-btn" data-quality="240p">240p</button>
-              <button class="option-btn active" data-quality="360p">360p</button>
-              <button class="option-btn" data-quality="480p">480p</button>
-              <button class="option-btn" data-quality="720p">720p</button>
-              <button class="option-btn" data-quality="1080p">1080p</button>
-            </div>
-          </div>
-          
-          <!-- Speed Controls -->
-          <div class="control-card" id="speed-control">
-            <div class="control-icon">
-              <i class="fas fa-tachometer-alt"></i>
-            </div>
-            <h3>Speed</h3>
-            <div class="control-options">
-              <button class="option-btn" data-speed="0.5">0.5x</button>
-              <button class="option-btn" data-speed="0.75">0.75x</button>
-              <button class="option-btn active" data-speed="1">1x</button>
-              <button class="option-btn" data-speed="1.25">1.25x</button>
-              <button class="option-btn" data-speed="1.5">1.5x</button>
-              <button class="option-btn" data-speed="2">2x</button>
-            </div>
-          </div>
-          
-          <!-- Volume Boost -->
-          <div class="control-card" id="volume-control">
-            <div class="control-icon">
-              <i class="fas fa-volume-up"></i>
-            </div>
-            <h3>Volume Boost</h3>
-            <div class="control-slider">
-              <input type="range" min="0" max="200" value="100" class="slider" id="volume-slider">
-              <span class="slider-value">100%</span>
-            </div>
-          </div>
+    <!-- Shown when the active tab isn't a YouTube video -->
+    <section class="empty" id="empty" hidden>
+      <div class="empty-art" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <h2>No video in this tab</h2>
+      <p id="empty-text">Open any YouTube video and your controls appear here.</p>
+      <button class="primary-btn" id="open-youtube" type="button">
+        Open YouTube <svg><use href="#i-external"/></svg>
+      </button>
+    </section>
+
+    <main class="deck" id="deck">
+      <!-- Now playing -->
+      <section class="now" aria-label="Now playing">
+        <button class="play-btn" id="play-btn" type="button" aria-label="Play or pause">
+          <svg class="icon-play"><use href="#i-play"/></svg>
+          <svg class="icon-pause"><use href="#i-pause"/></svg>
+        </button>
+        <div class="now-meta">
+          <p class="now-title" id="now-title">Loading video…</p>
+          <p class="now-sub"><span id="now-author">&nbsp;</span><span class="now-time" id="now-time"></span></p>
+        </div>
+        <div class="progress" aria-hidden="true"><span id="progress-fill"></span></div>
+      </section>
+
+      <!-- Quality: a signal-strength ladder -->
+      <section class="panel" aria-labelledby="quality-label">
+        <div class="panel-head">
+          <h2 id="quality-label">Quality</h2>
+          <span class="readout" id="quality-readout">—</span>
+        </div>
+        <div class="ladder" id="quality-ladder" role="group" aria-labelledby="quality-label">
+          <button type="button" class="rung" data-quality="tiny"   style="--h:22%"><span class="bar"></span><span class="tag">144</span></button>
+          <button type="button" class="rung" data-quality="small"  style="--h:33%"><span class="bar"></span><span class="tag">240</span></button>
+          <button type="button" class="rung" data-quality="medium" style="--h:44%"><span class="bar"></span><span class="tag">360</span></button>
+          <button type="button" class="rung" data-quality="large"  style="--h:55%"><span class="bar"></span><span class="tag">480</span></button>
+          <button type="button" class="rung" data-quality="hd720"  style="--h:66%"><span class="bar"></span><span class="tag">720</span></button>
+          <button type="button" class="rung" data-quality="hd1080" style="--h:77%"><span class="bar"></span><span class="tag">1080</span></button>
+          <button type="button" class="rung" data-quality="hd1440" style="--h:88%"><span class="bar"></span><span class="tag">1440</span></button>
+          <button type="button" class="rung" data-quality="hd2160" style="--h:100%"><span class="bar"></span><span class="tag">4K</span></button>
         </div>
       </section>
-      
-      <section class="feature-section">
-        <h2 class="section-title">Extra Features</h2>
-        
-        <div class="feature-grid">
-          <div class="feature-card" id="pip-toggle">
-            <div class="feature-icon">
-              <i class="fas fa-expand"></i>
-            </div>
-            <h3>Picture-in-Picture</h3>
-            <div class="toggle-switch">
-              <input type="checkbox" id="pip-switch" class="switch-checkbox">
-              <label for="pip-switch" class="switch-label"></label>
+
+      <!-- Speed + volume -->
+      <section class="panel" aria-label="Playback">
+        <div class="dial">
+          <div class="panel-head">
+            <h2><label for="speed-slider">Speed</label></h2>
+            <div class="stepper">
+              <button type="button" class="step-btn" data-speed-step="-0.25" aria-label="Slower"><svg><use href="#i-minus"/></svg></button>
+              <output class="readout big" id="speed-readout" for="speed-slider">1.00×</output>
+              <button type="button" class="step-btn" data-speed-step="0.25" aria-label="Faster"><svg><use href="#i-plus"/></svg></button>
             </div>
           </div>
-          
-          <div class="feature-card" id="theater-toggle">
-            <div class="feature-icon">
-              <i class="fas fa-theater-masks"></i>
-            </div>
-            <h3>Theater Mode</h3>
-            <div class="toggle-switch">
-              <input type="checkbox" id="theater-switch" class="switch-checkbox">
-              <label for="theater-switch" class="switch-label"></label>
-            </div>
-          </div>
-          
-          <div class="feature-card" id="skip-ads">
-            <div class="feature-icon">
-              <i class="fas fa-ad"></i>
-            </div>
-            <h3>Skip Ads</h3>
-            <div class="toggle-switch">
-              <input type="checkbox" id="skip-ads-switch" class="switch-checkbox">
-              <label for="skip-ads-switch" class="switch-label"></label>
-            </div>
-          </div>
-          
-          <div class="feature-card" id="auto-hd">
-            <div class="feature-icon">
-              <i class="fas fa-magic"></i>
-            </div>
-            <h3>Auto HD</h3>
-            <div class="toggle-switch">
-              <input type="checkbox" id="auto-hd-switch" class="switch-checkbox">
-              <label for="auto-hd-switch" class="switch-label"></label>
-            </div>
+          <input type="range" class="range" id="speed-slider" min="0.25" max="3" step="0.05" value="1">
+          <div class="chips" role="group" aria-label="Speed presets">
+            <button type="button" class="chip" data-speed="0.5">0.5</button>
+            <button type="button" class="chip" data-speed="0.75">0.75</button>
+            <button type="button" class="chip" data-speed="1">1</button>
+            <button type="button" class="chip" data-speed="1.25">1.25</button>
+            <button type="button" class="chip" data-speed="1.5">1.5</button>
+            <button type="button" class="chip" data-speed="2">2</button>
+            <button type="button" class="chip" data-speed="3">3</button>
           </div>
         </div>
+
+        <div class="dial">
+          <div class="panel-head">
+            <h2 class="with-tag"><label for="volume-slider">Volume</label><span class="boost-label" id="boost-label" title="Above 100% the audio is amplified">BOOST</span></h2>
+            <output class="readout big" id="volume-readout" for="volume-slider">100%</output>
+          </div>
+          <input type="range" class="range range-volume" id="volume-slider" min="0" max="200" step="5" value="100">
+        </div>
+      </section>
+
+      <!-- One-tap features -->
+      <section class="tiles" aria-label="Features">
+        <button type="button" class="tile" id="pip-btn" aria-pressed="false">
+          <svg><use href="#i-pip"/></svg><span>Mini player</span>
+        </button>
+        <button type="button" class="tile" id="theater-btn" aria-pressed="false">
+          <svg><use href="#i-theater"/></svg><span>Theater</span>
+        </button>
+        <button type="button" class="tile" id="skip-ads-btn" aria-pressed="false" title="Experimental">
+          <svg><use href="#i-skip"/></svg><span>Skip ads</span>
+        </button>
+        <button type="button" class="tile" id="auto-hd-btn" aria-pressed="false" title="Always pick the best available quality">
+          <svg><use href="#i-hd"/></svg><span>Auto HD</span>
+        </button>
       </section>
     </main>
-    
-    <footer class="app-footer">
-      <p>OneClickYT v1.0</p>
-      <div class="social-links">
-        <a href="https://github.com/uditha1994/OneClickYT" class="social-link"><i class="fab fa-github"></i></a>
-        <a href="#" class="social-link"><i class="fab fa-linkedin"></i></a>
-      </div>
+
+    <footer class="footer">
+      <span id="version">v1.1</span>
+      <a href="https://github.com/uditha1994/oneclickyt" target="_blank" rel="noopener" class="footer-link">
+        <svg><use href="#i-github"/></svg> Source
+      </a>
     </footer>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </div>
-  
+
   <script src="scripts/popup.js"></script>
 </body>
 </html>
