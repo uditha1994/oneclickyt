@@ -4,12 +4,12 @@
   to   { opacity: 1; transform: none; }
 }
 
-.topbar, .deck > *, .empty, .footer { animation: rise .35s var(--ease) both; }
+.topbar, .deck > *, .empty, .tabbar { animation: rise .35s var(--ease) both; }
 .deck > :nth-child(1) { animation-delay: .03s; }
 .deck > :nth-child(2) { animation-delay: .06s; }
 .deck > :nth-child(3) { animation-delay: .09s; }
-.deck > :nth-child(4) { animation-delay: .12s; }
-.footer { animation-delay: .15s; }
+.tabbar { animation-delay: .1s; }
+.view:not([hidden]) { animation: rise .25s var(--ease) both; }
 
 /* Placeholder pulse while the tab is being read */
 @keyframes shimmer {
