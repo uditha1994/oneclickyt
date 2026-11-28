@@ -1,8 +1,9 @@
 {
     "manifest_version": 3,
     "name": "OneClickYT",
-    "version": "1.0",
+    "version": "1.2.0",
     "description": "Enhance your YouTube experience with one-click controls",
+    "minimum_chrome_version": "123",
     "icons": {
         "16": "assets/icon16.png",
         "48": "assets/icon48.png",
@@ -10,6 +11,7 @@
     },
     "action": {
         "default_popup": "popup.html",
+        "default_title": "OneClickYT",
         "default_icon": {
             "16": "assets/icon16.png",
             "48": "assets/icon48.png",
@@ -28,23 +30,22 @@
                 "*://*.youtube.com/*"
             ],
             "js": [
+                "scripts/page-bridge.js"
+            ],
+            "run_at": "document_start",
+            "world": "MAIN"
+        },
+        {
+            "matches": [
+                "*://*.youtube.com/*"
+            ],
+            "js": [
                 "scripts/content.js"
             ],
-            "run_at": "document_end",
-            "all_frames": true
+            "run_at": "document_end"
         }
     ],
     "background": {
         "service_worker": "scripts/background.js"
-    },
-    "web_accessible_resources": [
-        {
-            "resources": [
-                "assets/*"
-            ],
-            "matches": [
-                "*://*.youtube.com/*"
-            ]
-        }
-    ]
+    }
 }
