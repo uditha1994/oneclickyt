@@ -579,6 +579,8 @@ if (!globalThis.__oneClickYTContent) {
       if (segmentsFor !== id) return;
       segments = result?.ok ? result.segments : [];
       segmentStatus = result?.ok ? 'ok' : result?.reason || 'error';
+      // Not loaded (no permission yet, offline): allow a retry on the next play.
+      if (!result?.ok) segmentsFor = null;
     } catch {
       segmentStatus = 'error';
     }
@@ -721,6 +723,7 @@ if (!globalThis.__oneClickYTContent) {
     if (event.target !== getVideo()) return;
     applyAutoHD();
     prepareVideo();
+    loadSegments();
   }, true);
 
   document.addEventListener('yt-navigate-finish', () => {
@@ -828,6 +831,10 @@ if (!globalThis.__oneClickYTContent) {
     captureFrame,
     setFilters: (request) => setFilters(request),
     getChapters,
+    reloadSegments: async () => {
+      await loadSegments(true);
+      return { ok: true, status: segmentStatus };
+    },
     flushStats: async () => {
       await flushStats();
       return { ok: true };
