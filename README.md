@@ -1,20 +1,18 @@
 # YouTube Enhancer 🎥
 
-[![GitHub license](https://img.shields.io/github/license/yourusername/youtube-enhancer?color=blue)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/yourusername/youtube-enhancer)](https://github.com/yourusername/youtube-enhancer/stargazers)
-[![Chrome Web Store](https://img.shields.io/chrome-web-store/v/your-extension-id?label=Chrome)](https://chrome.google.com/webstore/detail/your-extension-id)
-
 A browser extension to **control YouTube video quality, speed, and more with one click**!
 
 ---
 
 ## ✨ Features
-- **One-click quality change** (144p to 4K)
-- **Adjust playback speed** (0.5x to 2x)
-- **Volume boost** (up to 200%)
-- **Picture-in-Picture (PiP) mode**
-- **Theater mode toggle**
-- **Dark/light theme support**
+- **Now playing**: title, channel, live progress and play/pause right in the popup
+- **Quality ladder**: pick 144p to 4K from a signal-bar picker; resolutions the video doesn't offer are greyed out
+- **Playback speed**: 0.25x to 3x with a slider, ± steps and presets
+- **Volume boost**: up to 200%, amplified through Web Audio past 100%
+- **Mini player** (Picture-in-Picture), also from the right-click menu on YouTube
+- **Theater mode**, **Auto HD** (always the best available quality) and **Skip ads** (experimental)
+- **Light / dark / system theme**
+- **Shortcuts** in the popup: `k` play/pause, `t` theater, `[` / `]` slower / faster
 
 ---
 
@@ -22,8 +20,6 @@ A browser extension to **control YouTube video quality, speed, and more with one
 | Popup UI | Speed Control |
 |----------|---------------|
 | <img src="screenshots/popup.png" width="300"> | <img src="screenshots/extra.png" width="300"> |
-
-*(Replace with your actual screenshot paths)*
 
 ---
 
@@ -37,18 +33,30 @@ A browser extension to **control YouTube video quality, speed, and more with one
 ---
 
 ## 🏗 Project Structure
+```
+manifest.json          Extension manifest (MV3, Chrome 123+)
+popup.html             Popup markup with an inline SVG icon sprite
+styles/popup.css       Theme tokens (light-dark()) and component styles
+styles/animations.css  Entrance and state animations, reduced-motion support
+scripts/popup.js       Popup controller: polls tab state, sends commands
+scripts/content.js     Isolated content script: message router, volume boost, skip ads, auto HD
+scripts/page-bridge.js MAIN-world script that talks to YouTube's player API
+scripts/background.js  Service worker: right-click Picture-in-Picture
+```
 
+### Previewing the popup UI
+Open `popup.html` from a local web server (for example `python3 -m http.server`) to see the UI with mock data.
+Add `?state=idle` to preview the "no video" screen.
 
 ---
 
 ## ❓ FAQ
 ### Why isn't quality changing?
-YouTube's API sometimes restricts programmatic quality changes. Try:
-1. Refresh the page
-2. Manually set quality once before using the extension
+Only resolutions the current video offers can be picked; the rest are greyed out.
+If the tab was open before you installed the extension, reload it once.
 
 ### How to skip ads?
-Enable "Skip Ads" in the popup (experimental).
+Turn on the **Skip ads** tile in the popup (experimental).
 
 ---
 
