@@ -1,6 +1,7 @@
 // Runs in the page's MAIN world so it can reach YouTube's own player API
-// (#movie_player). The isolated content script talks to it through DOM
-// events whose payloads are JSON strings, which cross worlds safely.
+// (#movie_player, or #shorts-player on Shorts). The isolated content script
+// talks to it through DOM events whose payloads are JSON strings, which
+// cross worlds safely.
 (() => {
   if (window.__oneClickYTBridge) return;
   window.__oneClickYTBridge = true;
@@ -8,21 +9,29 @@
   const REQUEST = 'oneclickyt:request';
   const RESPONSE = 'oneclickyt:response';
 
-  const player = () => document.getElementById('movie_player');
+  const player = () => {
+    const shorts = location.pathname.startsWith('/shorts/');
+    const p = document.getElementById(shorts ? 'shorts-player' : 'movie_player')
+      || document.getElementById('movie_player');
+    return p && typeof p.getPlaybackQuality === 'function' ? p : null;
+  };
+
+  const levels = (p) => (p?.getAvailableQualityLevels?.() || []).filter((q) => q !== 'auto');
 
   const methods = {
     getState() {
       const p = player();
-      if (!p || typeof p.getPlaybackQuality !== 'function') return null;
+      if (!p) return null;
       const data = p.getVideoData?.() || {};
       return {
+        videoId: data.video_id || '',
         quality: p.getPlaybackQuality(),
-        qualities: (p.getAvailableQualityLevels?.() || []).filter((q) => q !== 'auto'),
+        qualities: levels(p),
         volume: p.getVolume?.(),
         muted: p.isMuted?.(),
         title: data.title || '',
         author: data.author || '',
-        isAd: player()?.classList.contains('ad-showing') || false
+        isAd: p.classList.contains('ad-showing')
       };
     },
 
@@ -34,12 +43,14 @@
       return true;
     },
 
+    // Returns { videoId, quality } once levels are known, otherwise null so
+    // the caller can retry when the stream has loaded further.
     setHighestQuality() {
       const p = player();
-      const levels = (p?.getAvailableQualityLevels?.() || []).filter((q) => q !== 'auto');
-      if (!levels.length) return null;
-      methods.setQuality(levels[0]); // YouTube lists levels highest first
-      return levels[0];
+      const available = levels(p);
+      if (!available.length) return null;
+      methods.setQuality(available[0]); // YouTube lists levels highest first
+      return { videoId: p.getVideoData?.().video_id || '', quality: available[0] };
     },
 
     setVolume(volume) {
@@ -55,11 +66,18 @@
       // The player API caps at 2x; go to the media element for faster rates.
       if (rate <= 2 && p?.setPlaybackRate) {
         p.setPlaybackRate(rate);
-      } else {
-        const video = document.querySelector('video');
-        if (!video) return false;
-        video.playbackRate = rate;
+        return true;
       }
+      const video = p?.querySelector('video') || document.querySelector('video');
+      if (!video) return false;
+      video.playbackRate = rate;
+      return true;
+    },
+
+    seekTo(seconds) {
+      const p = player();
+      if (!p?.seekTo) return false;
+      p.seekTo(Math.max(0, seconds), true);
       return true;
     }
   };
