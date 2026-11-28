@@ -42,6 +42,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 button:disabled { cursor: not-allowed; }
 svg { width: 1em; height: 1em; flex-shrink: 0; }
 .sprite { display: none; }
+[hidden] { display: none !important; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
@@ -109,6 +110,8 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 }
 .readout.big { font-size: 15px; padding: 2px 6px; background: none; min-width: 58px; text-align: center; }
 .readout.boosted { color: var(--accent-hot); }
+.resettable { cursor: pointer; border-radius: 6px; transition: background .15s; }
+.resettable:hover { background: var(--surface-2); }
 
 /* ---------- Now playing ---------- */
 .now {
@@ -144,12 +147,30 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 .now-sub #now-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .now-time { margin-left: auto; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--surface-2); }
-.progress span {
-  display: block; height: 100%; width: 0;
-  background: linear-gradient(90deg, var(--accent), var(--accent-hot));
-  transition: width .9s linear;
+/* Seek bar: thin at rest, a taller hit area that grows on hover */
+.seek {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 12px;
+  display: flex; align-items: flex-end; cursor: pointer; touch-action: none;
 }
+.seek:focus-visible { outline-offset: -2px; }
+.seek-track {
+  position: relative; display: block; width: 100%; height: 3px;
+  background: var(--surface-2); transition: height .15s var(--ease);
+}
+.seek:hover .seek-track, .seek.dragging .seek-track, .seek:focus-visible .seek-track { height: 6px; }
+.seek-fill {
+  position: absolute; inset: 0;
+  background: linear-gradient(90deg, var(--accent), var(--accent-hot));
+  transform: scaleX(0); transform-origin: left; will-change: transform;
+}
+.seek-tip {
+  position: absolute; bottom: 12px; left: 0;
+  translate: -50% 0; padding: 2px 6px; border-radius: 5px;
+  font: 600 10.5px/1.4 var(--mono); font-variant-numeric: tabular-nums;
+  color: var(--bg); background: var(--text);
+  opacity: 0; pointer-events: none; transition: opacity .12s;
+}
+.seek:hover .seek-tip, .seek.dragging .seek-tip { opacity: 1; }
 
 /* ---------- Quality ladder ---------- */
 .ladder {
@@ -266,6 +287,15 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 }
 .tile[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .tile[aria-pressed="true"]::after { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.tile:disabled { opacity: .45; }
+.tile:disabled:hover { color: var(--muted); border-color: var(--line); }
+.tile-count {
+  position: absolute; top: 4px; left: 6px;
+  min-width: 16px; padding: 0 4px; border-radius: 8px;
+  font: 700 9.5px/16px var(--mono); font-style: normal; text-align: center;
+  color: var(--on-accent); background: var(--accent);
+}
+.tile-count[hidden] { display: none; }
 
 /* ---------- Empty state ---------- */
 .empty {
@@ -298,6 +328,14 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
   display: flex; align-items: center; justify-content: space-between;
   padding: 2px 4px 0; font-size: 11px; color: var(--faint);
 }
+.keys { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.keys kbd {
+  display: inline-grid; place-items: center; min-width: 15px; height: 15px; padding: 0 3px;
+  border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+  font: 600 9px/1 var(--mono); color: var(--muted); background: var(--surface);
+}
+.keys kbd + kbd { margin-left: -1px; }
+.app[data-state="idle"] .keys { visibility: hidden; }
 .footer-link { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); text-decoration: none; }
 .footer-link:hover { color: var(--text); }
 

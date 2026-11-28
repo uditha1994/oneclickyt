@@ -1,12 +1,14 @@
 // OneClickYT popup controller.
-// Reads live state from the active YouTube tab once a second and renders it;
-// user changes are applied optimistically and sent to the content script.
+// Polls the active YouTube tab once a second, renders only what changed, and
+// animates playback progress locally between polls so it moves smoothly.
+// User changes are applied optimistically, then sent to the content script.
 
 const QUALITY_LABELS = {
   tiny: '144p', small: '240p', medium: '360p', large: '480p',
   hd720: '720p HD', hd1080: '1080p HD', hd1440: '1440p QHD', hd2160: '4K UHD', highres: '8K'
 };
-const SPEED = { min: 0.25, max: 3, step: 0.05 };
+const SPEED = { min: 0.25, max: 3, step: 0.05, presets: [0.5, 0.75, 1, 1.25, 1.5, 2, 3], snap: 0.04 };
+const VOLUME = { min: 0, max: 200, step: 5 };
 const THEMES = ['system', 'light', 'dark'];
 const THEME_ICONS = { system: '#i-auto', light: '#i-sun', dark: '#i-moon' };
 const POLL_MS = 1000;
@@ -27,7 +29,9 @@ const el = {
   title: $('#now-title'),
   author: $('#now-author'),
   time: $('#now-time'),
-  progress: $('#progress-fill'),
+  seek: $('#seek'),
+  seekFill: $('#progress-fill'),
+  seekTip: $('#seek-tip'),
   rungs: $$('.rung'),
   qualityReadout: $('#quality-readout'),
   speedSlider: $('#speed-slider'),
@@ -40,14 +44,19 @@ const el = {
   pipBtn: $('#pip-btn'),
   theaterBtn: $('#theater-btn'),
   skipAdsBtn: $('#skip-ads-btn'),
+  adsCount: $('#ads-count'),
   autoHDBtn: $('#auto-hd-btn'),
-  version: $('#version'),
+  sourceLink: $('#source-link'),
   toast: $('#toast')
 };
 
 const heldUntil = {}; // control -> timestamp
 const hold = (key) => { heldUntil[key] = Date.now() + LOCAL_HOLD_MS; };
 const isHeld = (key) => (heldUntil[key] || 0) > Date.now();
+
+// Playback clock used to interpolate progress between polls.
+const clock = { time: 0, duration: 0, rate: 1, paused: true, at: 0 };
+let lastVolumeBeforeMute = 100;
 
 // ---------------------------------------------------------------------------
 // Tab API. Outside the extension (opening popup.html directly) a mock is used
@@ -90,7 +99,9 @@ function createExtensionApi() {
       const [result] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         func: async () => {
-          const video = document.querySelector('#movie_player video') || document.querySelector('video');
+          const shorts = location.pathname.startsWith('/shorts/');
+          const player = document.getElementById(shorts ? 'shorts-player' : 'movie_player');
+          const video = player?.querySelector('video') || document.querySelector('video');
           if (!video) return null;
           if (document.pictureInPictureElement) await document.exitPictureInPicture();
           else await video.requestPictureInPicture();
@@ -111,24 +122,32 @@ function createExtensionApi() {
 
 function createPreviewApi() {
   const mode = new URLSearchParams(location.search).get('state');
-  const store = { theme: 'system', skipAds: false, autoHD: true };
+  const store = { theme: 'system', skipAds: true, autoHD: true };
   const state = {
-    ok: true, hasVideo: true,
+    ok: true, hasVideo: mode !== 'nohome',
     title: 'Designing calm interfaces — a deep dive into motion, rhythm and restraint',
     author: 'Studio Notes', quality: 'hd1080',
     qualities: ['hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'],
     speed: 1, volume: 100, currentTime: 312, duration: 1645, paused: false,
-    theater: false, pip: false, isAd: false
+    theater: false, isWatch: true, pip: false, isAd: false, adsSkipped: 3
   };
-  setInterval(() => { if (!state.paused) state.currentTime = Math.min(state.duration, state.currentTime + state.speed); }, 1000);
+  let last = Date.now();
+  const tick = () => {
+    const now = Date.now();
+    if (!state.paused) state.currentTime = Math.min(state.duration, state.currentTime + ((now - last) / 1000) * state.speed);
+    last = now;
+  };
+  const seekTo = (t) => { tick(); state.currentTime = Math.max(0, Math.min(state.duration, t)); return { ok: true, currentTime: state.currentTime }; };
   const actions = {
     ping: () => ({ ok: true }),
-    getState: () => ({ ...state }),
+    getState: () => { tick(); return { ...state }; },
     setQuality: ({ quality }) => { state.quality = quality; return { ok: true }; },
-    setSpeed: ({ speed }) => { state.speed = Number(speed); return { ok: true }; },
+    setSpeed: ({ speed }) => { tick(); state.speed = Number(speed); return { ok: true }; },
     setVolume: ({ volume }) => { state.volume = Number(volume); return { ok: true }; },
     setTheater: ({ value }) => { state.theater = value; return { ok: true }; },
-    togglePlay: () => { state.paused = !state.paused; return { ok: true, paused: state.paused }; }
+    seek: ({ time }) => seekTo(Number(time)),
+    seekBy: ({ delta }) => { tick(); return seekTo(state.currentTime + Number(delta)); },
+    togglePlay: () => { tick(); state.paused = !state.paused; return { ok: true, paused: state.paused }; }
   };
   return {
     connect: async () => (mode === 'idle' ? 'not-youtube' : 'ok'),
@@ -137,20 +156,33 @@ function createPreviewApi() {
     getSettings: async (defaults) => ({ ...defaults, ...store }),
     setSetting: async (key, value) => { store[key] = value; },
     openYouTube: () => window.open('https://www.youtube.com/', '_blank'),
-    version: '1.1.0'
+    version: '1.2.0'
   };
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+// Write to the DOM only when the value actually changed.
+function setText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+function setAttr(node, name, value) {
+  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+}
+function setPressed(button, on) {
+  setAttr(button, 'aria-pressed', String(!!on));
+}
+
 let toastTimer;
 function toast(message, { error = false } = {}) {
   el.toast.textContent = message;
   el.toast.classList.toggle('error', error);
   el.toast.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.toast.classList.remove('show'), 1800);
+  toastTimer = setTimeout(() => el.toast.classList.remove('show'), error ? 2600 : 1600);
 }
 
 function formatTime(seconds) {
@@ -196,13 +228,14 @@ async function command(action, data, failMessage) {
 // Rendering
 // ---------------------------------------------------------------------------
 function setAppState(state, label) {
-  el.app.dataset.state = state;
-  el.statusText.textContent = label;
+  if (el.app.dataset.state !== state) el.app.dataset.state = state;
+  setText(el.statusText, label);
 }
 
-function showIdle(message) {
+function showIdle(message, { offerYouTube = true } = {}) {
   setAppState('idle', 'No video');
-  el.emptyText.textContent = message;
+  setText(el.emptyText, message);
+  el.openYouTube.hidden = !offerYouTube;
   el.empty.hidden = false;
 }
 
@@ -210,57 +243,95 @@ function renderQuality(current, available = []) {
   const index = el.rungs.findIndex((rung) => rung.dataset.quality === current);
   el.rungs.forEach((rung, i) => {
     const code = rung.dataset.quality;
-    rung.disabled = available.length > 0 && !available.includes(code);
-    rung.setAttribute('aria-pressed', String(code === current));
+    const disabled = available.length > 0 && !available.includes(code);
+    if (rung.disabled !== disabled) rung.disabled = disabled;
+    setPressed(rung, code === current);
     rung.classList.toggle('lit', index >= 0 && i < index);
-    rung.title = rung.disabled ? `${QUALITY_LABELS[code]} not available for this video` : QUALITY_LABELS[code];
+    rung.title = disabled ? `${QUALITY_LABELS[code]} isn’t available for this video` : QUALITY_LABELS[code];
   });
-  el.qualityReadout.textContent = QUALITY_LABELS[current] || 'Auto';
+  setText(el.qualityReadout, QUALITY_LABELS[current] || 'Auto');
 }
 
 function renderSpeed(speed) {
   const value = Number(speed) || 1;
   el.speedSlider.value = value;
   setFill(el.speedSlider);
-  el.speedReadout.textContent = `${value.toFixed(2)}×`;
-  el.chips.forEach((chip) => chip.setAttribute('aria-pressed', String(Math.abs(Number(chip.dataset.speed) - value) < 0.001)));
+  setText(el.speedReadout, `${value.toFixed(2)}×`);
+  setAttr(el.speedReadout, 'aria-label', `Speed ${value}×, reset to 1×`);
+  el.chips.forEach((chip) => setPressed(chip, Math.abs(Number(chip.dataset.speed) - value) < 0.001));
 }
 
 function renderVolume(volume) {
   const value = Math.round(Number(volume) || 0);
   el.volumeSlider.value = value;
   setFill(el.volumeSlider);
-  el.volumeReadout.textContent = `${value}%`;
+  setText(el.volumeReadout, value === 0 ? 'Muted' : `${value}%`);
+  setAttr(el.volumeReadout, 'aria-label', `Volume ${value}%, reset to 100%`);
   const boosted = value > 100;
   el.volumeReadout.classList.toggle('boosted', boosted);
   el.boostLabel.classList.toggle('on', boosted);
 }
 
-function setPressed(button, on) {
-  button.setAttribute('aria-pressed', String(!!on));
+function renderProgress() {
+  const { duration } = clock;
+  const elapsed = clock.paused ? 0 : ((performance.now() - clock.at) / 1000) * clock.rate;
+  const time = duration ? Math.min(duration, clock.time + elapsed) : 0;
+  if (!el.seek.classList.contains('dragging')) {
+    el.seekFill.style.transform = `scaleX(${duration ? time / duration : 0})`;
+  }
+  setText(el.time, duration ? `${formatTime(time)} / ${formatTime(duration)}` : '');
+  setAttr(el.seek, 'aria-valuenow', String(Math.floor(time)));
+  setAttr(el.seek, 'aria-valuetext', formatTime(time));
+}
+
+function animateProgress() {
+  renderProgress();
+  requestAnimationFrame(animateProgress);
+}
+
+function syncClock(state) {
+  Object.assign(clock, {
+    time: state.currentTime || 0,
+    duration: state.duration || 0,
+    rate: state.isAd ? 1 : state.speed || 1,
+    paused: !!state.paused,
+    at: performance.now()
+  });
+  setAttr(el.seek, 'aria-valuemax', String(Math.floor(clock.duration)));
 }
 
 function render(state) {
   if (!state?.hasVideo) {
-    showIdle('This page has no video yet. Pick one and your controls appear here.');
+    showIdle('Pick a video on this page and your controls appear here.', { offerYouTube: false });
     return;
   }
   el.empty.hidden = true;
-  if (state.isAd) setAppState('ad', 'Ad playing');
+  if (state.isAd) setAppState('ad', state.adsSkipped && el.skipAdsBtn.getAttribute('aria-pressed') === 'true' ? 'Skipping ad' : 'Ad playing');
   else setAppState('live', state.paused ? 'Paused' : 'Live');
 
-  el.title.textContent = state.title || 'Untitled video';
+  setText(el.title, state.title || 'Untitled video');
   el.title.title = state.title || '';
-  el.author.textContent = state.author || 'YouTube';
-  el.time.textContent = state.duration ? `${formatTime(state.currentTime)} / ${formatTime(state.duration)}` : '';
-  el.progress.style.width = state.duration ? `${(state.currentTime / state.duration) * 100}%` : '0';
+  setText(el.author, state.author || 'YouTube');
   el.now.classList.toggle('playing', !state.paused);
+  if (!isHeld('seek')) syncClock(state);
 
   if (!isHeld('quality')) renderQuality(state.quality, state.qualities);
   if (!isHeld('speed')) renderSpeed(state.speed);
   if (!isHeld('volume')) renderVolume(state.volume);
   if (!isHeld('theater')) setPressed(el.theaterBtn, state.theater);
   if (!isHeld('pip')) setPressed(el.pipBtn, state.pip);
+
+  // Theater mode only exists on the regular watch page.
+  const theaterAvailable = state.isWatch !== false;
+  if (el.theaterBtn.disabled === theaterAvailable) {
+    el.theaterBtn.disabled = !theaterAvailable;
+    el.theaterBtn.title = theaterAvailable ? 'Theater mode (T)' : 'Theater mode is only on the watch page';
+  }
+
+  const skipped = state.adsSkipped || 0;
+  el.adsCount.hidden = skipped === 0;
+  setText(el.adsCount, String(skipped));
+  el.adsCount.title = `${skipped} ad${skipped === 1 ? '' : 's'} skipped in this tab`;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,27 +354,128 @@ try { applyTheme(localStorage.getItem('oneclickyt-theme') || 'system'); } catch 
 // ---------------------------------------------------------------------------
 // Controls
 // ---------------------------------------------------------------------------
-function setSpeed(value) {
-  const clamped = Math.min(SPEED.max, Math.max(SPEED.min, Math.round(value / SPEED.step) * SPEED.step));
-  hold('speed');
-  renderSpeed(clamped);
-  sendSpeed(clamped);
-}
 const sendSpeed = throttle((speed) => command('setSpeed', { speed }), 80);
-const sendVolume = throttle((volume) => command('setVolume', { volume }), 80);
+const sendVolume = throttle(async (volume) => {
+  const response = await command('setVolume', { volume });
+  if (response?.blocked) toast('Click the YouTube video once, then try the boost again', { error: true });
+}, 80);
+
+function setSpeed(value, { snap = false } = {}) {
+  let next = Math.round(value / SPEED.step) * SPEED.step;
+  if (snap) {
+    const preset = SPEED.presets.find((p) => Math.abs(p - next) <= SPEED.snap);
+    if (preset) next = preset;
+  }
+  next = Number(clamp(next, SPEED.min, SPEED.max).toFixed(2));
+  hold('speed');
+  renderSpeed(next);
+  clock.time += clock.paused ? 0 : ((performance.now() - clock.at) / 1000) * clock.rate;
+  clock.at = performance.now();
+  clock.rate = next;
+  sendSpeed(next);
+}
+
+function setVolume(value) {
+  const next = clamp(Math.round(value / VOLUME.step) * VOLUME.step, VOLUME.min, VOLUME.max);
+  if (next > 0) lastVolumeBeforeMute = next;
+  hold('volume');
+  renderVolume(next);
+  sendVolume(next);
+}
+
+function toggleMute() {
+  const current = Number(el.volumeSlider.value);
+  setVolume(current > 0 ? 0 : lastVolumeBeforeMute || 100);
+  if (current > 0) lastVolumeBeforeMute = current;
+}
 
 function togglePlay() {
   el.now.classList.toggle('playing');
   command('togglePlay').then((response) => {
-    if (response) el.now.classList.toggle('playing', !response.paused);
+    if (!response) return;
+    el.now.classList.toggle('playing', !response.paused);
+    clock.time += clock.paused ? 0 : ((performance.now() - clock.at) / 1000) * clock.rate;
+    clock.at = performance.now();
+    clock.paused = response.paused;
   });
 }
 
+async function seekTo(time) {
+  hold('seek');
+  clock.time = clamp(time, 0, clock.duration);
+  clock.at = performance.now();
+  const response = await command('seek', { time: clock.time });
+  if (response?.currentTime !== undefined) clock.time = response.currentTime;
+}
+
+function seekBy(delta) {
+  if (!clock.duration) return;
+  const now = clock.time + (clock.paused ? 0 : ((performance.now() - clock.at) / 1000) * clock.rate);
+  seekTo(now + delta);
+  toast(`${delta > 0 ? 'Forward' : 'Back'} ${Math.abs(delta)}s`);
+}
+
 function toggleTheater() {
+  if (el.theaterBtn.disabled) return;
   const next = el.theaterBtn.getAttribute('aria-pressed') !== 'true';
   hold('theater');
   setPressed(el.theaterBtn, next);
   command('setTheater', { value: next }, 'Theater mode works on the watch page only');
+}
+
+async function togglePip() {
+  hold('pip');
+  try {
+    const on = await api.togglePip();
+    if (on === null) throw new Error('no video');
+    setPressed(el.pipBtn, on);
+  } catch {
+    toast('Mini player isn’t available here', { error: true });
+  }
+}
+
+function bindSeek() {
+  const ratioAt = (event) => {
+    const rect = el.seek.getBoundingClientRect();
+    return clamp((event.clientX - rect.left) / rect.width, 0, 1);
+  };
+  const preview = (ratio) => {
+    el.seekTip.style.left = `${clamp(ratio * 100, 6, 94)}%`;
+    setText(el.seekTip, formatTime(ratio * clock.duration));
+  };
+
+  el.seek.addEventListener('pointermove', (event) => {
+    if (!clock.duration) return;
+    const ratio = ratioAt(event);
+    preview(ratio);
+    if (el.seek.classList.contains('dragging')) el.seekFill.style.transform = `scaleX(${ratio})`;
+  });
+  el.seek.addEventListener('pointerdown', (event) => {
+    if (!clock.duration) return;
+    el.seek.setPointerCapture(event.pointerId);
+    el.seek.classList.add('dragging');
+    const ratio = ratioAt(event);
+    preview(ratio);
+    el.seekFill.style.transform = `scaleX(${ratio})`;
+  });
+  const finish = (event) => {
+    if (!el.seek.classList.contains('dragging')) return;
+    el.seek.classList.remove('dragging');
+    seekTo(ratioAt(event) * clock.duration);
+  };
+  el.seek.addEventListener('pointerup', finish);
+  el.seek.addEventListener('pointercancel', () => el.seek.classList.remove('dragging'));
+  el.seek.addEventListener('keydown', (event) => {
+    const steps = { ArrowLeft: -5, ArrowRight: 5, PageDown: -30, PageUp: 30 };
+    if (event.key in steps) {
+      event.preventDefault();
+      event.stopPropagation();
+      seekBy(steps[event.key]);
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      seekTo(event.key === 'Home' ? 0 : clock.duration - 1);
+    }
+  });
 }
 
 function bindControls(settings) {
@@ -315,6 +487,7 @@ function bindControls(settings) {
 
   el.openYouTube.addEventListener('click', () => api.openYouTube());
   el.playBtn.addEventListener('click', togglePlay);
+  bindSeek();
 
   el.rungs.forEach((rung) => rung.addEventListener('click', async () => {
     const code = rung.dataset.quality;
@@ -323,28 +496,26 @@ function bindControls(settings) {
     if (await command('setQuality', { quality: code })) toast(`Quality → ${QUALITY_LABELS[code]}`);
   }));
 
-  el.speedSlider.addEventListener('input', () => setSpeed(Number(el.speedSlider.value)));
+  // Speed: drag (snaps to presets), wheel, ± steps, presets, click readout to reset.
+  el.speedSlider.addEventListener('input', () => setSpeed(Number(el.speedSlider.value), { snap: true }));
+  el.speedSlider.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    setSpeed(Number(el.speedSlider.value) + (event.deltaY < 0 ? 0.05 : -0.05));
+  }, { passive: false });
   el.speedSteps.forEach((btn) => btn.addEventListener('click', () =>
     setSpeed(Number(el.speedSlider.value) + Number(btn.dataset.speedStep))));
   el.chips.forEach((chip) => chip.addEventListener('click', () => setSpeed(Number(chip.dataset.speed))));
+  el.speedReadout.addEventListener('click', () => setSpeed(1));
 
-  el.volumeSlider.addEventListener('input', () => {
-    hold('volume');
-    renderVolume(el.volumeSlider.value);
-    sendVolume(Number(el.volumeSlider.value));
-  });
+  // Volume: drag, wheel, click readout to reset to 100%.
+  el.volumeSlider.addEventListener('input', () => setVolume(Number(el.volumeSlider.value)));
+  el.volumeSlider.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    setVolume(Number(el.volumeSlider.value) + (event.deltaY < 0 ? VOLUME.step : -VOLUME.step));
+  }, { passive: false });
+  el.volumeReadout.addEventListener('click', () => setVolume(100));
 
-  el.pipBtn.addEventListener('click', async () => {
-    hold('pip');
-    try {
-      const on = await api.togglePip();
-      if (on === null) throw new Error('no video');
-      setPressed(el.pipBtn, on);
-    } catch {
-      toast('Mini player isn’t available here', { error: true });
-    }
-  });
-
+  el.pipBtn.addEventListener('click', togglePip);
   el.theaterBtn.addEventListener('click', toggleTheater);
 
   [[el.skipAdsBtn, 'skipAds', 'Skip ads'], [el.autoHDBtn, 'autoHD', 'Auto HD']].forEach(([btn, key, label]) => {
@@ -358,16 +529,29 @@ function bindControls(settings) {
   });
 
   // Keyboard shortcuts, mirroring YouTube's own where they exist.
+  const shortcuts = {
+    k: togglePlay,
+    ' ': togglePlay,
+    j: () => seekBy(-10),
+    l: () => seekBy(10),
+    m: toggleMute,
+    t: toggleTheater,
+    i: togglePip,
+    '[': () => setSpeed(Number(el.speedSlider.value) - 0.25),
+    ']': () => setSpeed(Number(el.speedSlider.value) + 0.25),
+    '<': () => setSpeed(Number(el.speedSlider.value) - 0.25),
+    '>': () => setSpeed(Number(el.speedSlider.value) + 0.25)
+  };
   document.addEventListener('keydown', (event) => {
     if (el.app.dataset.state === 'idle' || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.target.matches('input')) return;
-    const key = event.key.toLowerCase();
-    if (key === 'k') togglePlay();
-    else if (key === 't') toggleTheater();
-    else if (key === '[' || key === '<') setSpeed(Number(el.speedSlider.value) - 0.25);
-    else if (key === ']' || key === '>') setSpeed(Number(el.speedSlider.value) + 0.25);
-    else return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.matches('input')) return;
+    // Let Space activate a focused button instead of toggling playback.
+    if (event.key === ' ' && target?.matches('button, [role="slider"]')) return;
+    const action = shortcuts[event.key.toLowerCase()];
+    if (!action) return;
     event.preventDefault();
+    action();
   });
 }
 
@@ -383,21 +567,25 @@ async function poll() {
 }
 
 (async function init() {
-  el.version.textContent = `v${api.version}`;
-  const settings = await api.getSettings({ theme: 'system', skipAds: false, autoHD: false });
+  el.sourceLink.title = `OneClickYT v${api.version}`;
+  // Settings and the tab connection don't depend on each other: load both at once.
+  const [settings, connection] = await Promise.all([
+    api.getSettings({ theme: 'system', skipAds: false, autoHD: false }),
+    api.connect()
+  ]);
   applyTheme(settings.theme);
   bindControls(settings);
 
-  const connection = await api.connect();
   if (connection === 'not-youtube') {
     showIdle('Open any YouTube video and your controls appear here.');
     return;
   }
   if (connection === 'unreachable') {
-    showIdle('Couldn’t connect to this tab. Reload the YouTube page and try again.');
+    showIdle('Couldn’t connect to this tab. Reload the YouTube page and try again.', { offerYouTube: false });
     return;
   }
 
   await poll();
+  requestAnimationFrame(animateProgress);
   setInterval(poll, POLL_MS);
 })();

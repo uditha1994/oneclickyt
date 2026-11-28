@@ -65,7 +65,10 @@
           <p class="now-title" id="now-title">Loading video…</p>
           <p class="now-sub"><span id="now-author">&nbsp;</span><span class="now-time" id="now-time"></span></p>
         </div>
-        <div class="progress" aria-hidden="true"><span id="progress-fill"></span></div>
+        <div class="seek" id="seek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+          <span class="seek-track"><span class="seek-fill" id="progress-fill"></span></span>
+          <span class="seek-tip" id="seek-tip" aria-hidden="true">0:00</span>
+        </div>
       </section>
 
       <!-- Quality: a signal-strength ladder -->
@@ -93,7 +96,7 @@
             <h2><label for="speed-slider">Speed</label></h2>
             <div class="stepper">
               <button type="button" class="step-btn" data-speed-step="-0.25" aria-label="Slower"><svg><use href="#i-minus"/></svg></button>
-              <output class="readout big" id="speed-readout" for="speed-slider">1.00×</output>
+              <button type="button" class="readout big resettable" id="speed-readout" title="Reset to 1×" aria-label="Speed 1×, reset">1.00×</button>
               <button type="button" class="step-btn" data-speed-step="0.25" aria-label="Faster"><svg><use href="#i-plus"/></svg></button>
             </div>
           </div>
@@ -112,7 +115,7 @@
         <div class="dial">
           <div class="panel-head">
             <h2 class="with-tag"><label for="volume-slider">Volume</label><span class="boost-label" id="boost-label" title="Above 100% the audio is amplified">BOOST</span></h2>
-            <output class="readout big" id="volume-readout" for="volume-slider">100%</output>
+            <button type="button" class="readout big resettable" id="volume-readout" title="Reset to 100%" aria-label="Volume 100%, reset">100%</button>
           </div>
           <input type="range" class="range range-volume" id="volume-slider" min="0" max="200" step="5" value="100">
         </div>
@@ -127,7 +130,7 @@
           <svg><use href="#i-theater"/></svg><span>Theater</span>
         </button>
         <button type="button" class="tile" id="skip-ads-btn" aria-pressed="false" title="Experimental">
-          <svg><use href="#i-skip"/></svg><span>Skip ads</span>
+          <svg><use href="#i-skip"/></svg><span>Skip ads</span><em class="tile-count" id="ads-count" hidden>0</em>
         </button>
         <button type="button" class="tile" id="auto-hd-btn" aria-pressed="false" title="Always pick the best available quality">
           <svg><use href="#i-hd"/></svg><span>Auto HD</span>
@@ -136,8 +139,8 @@
     </main>
 
     <footer class="footer">
-      <span id="version">v1.1</span>
-      <a href="https://github.com/uditha1994/oneclickyt" target="_blank" rel="noopener" class="footer-link">
+      <span class="keys" id="keys" aria-label="Keyboard shortcuts"><kbd>K</kbd> play <kbd>J</kbd><kbd>L</kbd> ±10s <kbd>[</kbd><kbd>]</kbd> speed <kbd>M</kbd> mute</span>
+      <a href="https://github.com/uditha1994/oneclickyt" target="_blank" rel="noopener" class="footer-link" id="source-link">
         <svg><use href="#i-github"/></svg> Source
       </a>
     </footer>
