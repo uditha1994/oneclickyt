@@ -18,6 +18,59 @@
 
   const levels = (p) => (p?.getAvailableQualityLevels?.() || []).filter((q) => q !== 'auto');
 
+  // ---- Chapters ---------------------------------------------------------------
+  // YouTube ships chapters inside its page data (ytInitialData on first load,
+  // the navigation response after in-app navigation). Search those for
+  // chapterRenderer entries, but only in data that belongs to the current video.
+  let lastNavigationData = null;
+  document.addEventListener('yt-navigate-finish', (event) => {
+    lastNavigationData = event.detail?.response?.response || null;
+  });
+
+  const dataVideoId = (data) => data?.currentVideoEndpoint?.watchEndpoint?.videoId;
+
+  function collectChapters(root) {
+    const chapters = [];
+    const markers = [];
+    const stack = [root];
+    let visited = 0;
+    while (stack.length && visited < 300000) {
+      const node = stack.pop();
+      visited += 1;
+      if (!node || typeof node !== 'object') continue;
+      if (node.chapterRenderer) {
+        const c = node.chapterRenderer;
+        chapters.push({ title: c.title?.simpleText || '', start: (c.timeRangeStartMillis || 0) / 1000 });
+        continue;
+      }
+      if (node.macroMarkersListItemRenderer) {
+        const m = node.macroMarkersListItemRenderer;
+        const start = m.onTap?.watchEndpoint?.startTimeSeconds;
+        if (Number.isFinite(start)) markers.push({ title: m.title?.simpleText || '', start });
+        continue;
+      }
+      for (const key in node) {
+        const value = node[key];
+        if (value && typeof value === 'object') stack.push(value);
+      }
+    }
+    const list = chapters.length ? chapters : markers;
+    const seen = new Set();
+    return list
+      .filter((c) => !seen.has(c.start) && seen.add(c.start))
+      .sort((a, b) => a.start - b.start);
+  }
+
+  function getChapters(videoId) {
+    const candidates = [lastNavigationData, window.ytInitialData];
+    for (const data of candidates) {
+      if (!data || dataVideoId(data) !== videoId) continue;
+      const chapters = collectChapters(data);
+      if (chapters.length >= 2) return chapters;
+    }
+    return [];
+  }
+
   const methods = {
     getState() {
       const p = player();
@@ -72,6 +125,10 @@
       if (!video) return false;
       video.playbackRate = rate;
       return true;
+    },
+
+    getChapters(videoId) {
+      return getChapters(videoId);
     },
 
     seekTo(seconds) {

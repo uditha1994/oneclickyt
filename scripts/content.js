@@ -10,7 +10,10 @@ if (!globalThis.__oneClickYTContent) {
     autoHD: false,
     resume: true,
     channelSpeed: false,
-    focus: { recs: false, comments: false, shorts: false, endcards: false }
+    focus: { recs: false, comments: false, shorts: false, endcards: false },
+    sponsorBlock: false,
+    sbCategories: ['sponsor', 'selfpromo', 'interaction'],
+    silenceSkip: false
   };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const isShorts = () => location.pathname.startsWith('/shorts/');
@@ -78,6 +81,13 @@ if (!globalThis.__oneClickYTContent) {
     html[data-ocyt-endcards] .ytp-ce-element,
     html[data-ocyt-endcards] .ytp-endscreen-content,
     html[data-ocyt-endcards] .ytp-cards-teaser { display: none !important; }
+
+    html[data-ocyt-filter] #movie_player video,
+    html[data-ocyt-filter] #shorts-player video {
+      filter: brightness(var(--ocyt-brightness, 1)) contrast(var(--ocyt-contrast, 1)) saturate(var(--ocyt-saturate, 1)) !important;
+    }
+    html[data-ocyt-mirror] #movie_player video,
+    html[data-ocyt-mirror] #shorts-player video { transform: scaleX(-1) !important; }
 
     .oneclickyt-toast {
       position: absolute; left: 50%; top: 16px; z-index: 70;
@@ -166,16 +176,22 @@ if (!globalThis.__oneClickYTContent) {
     limiter.attack.value = 0.003;
     limiter.release.value = 0.25;
     source.connect(gain).connect(limiter).connect(ctx.destination);
+    // Tap the original signal (before boost) for silence detection.
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    source.connect(analyser);
 
-    const graph = { ctx, gain };
+    const graph = { ctx, gain, analyser, buffer: new Float32Array(analyser.fftSize) };
     graphs.set(video, graph);
     return graph;
   }
 
   // If Chrome suspends the context later, wake it on the next page interaction.
+  // A click on the page is also the moment a blocked audio graph can start.
   document.addEventListener('pointerdown', () => {
     const graph = graphs.get(getVideo());
     if (graph?.ctx.state === 'suspended') graph.ctx.resume();
+    if (settings.silenceSkip && silenceBlocked) syncSilenceSkip();
   }, true);
 
   async function setBoost(video, level) {
@@ -224,6 +240,10 @@ if (!globalThis.__oneClickYTContent) {
   }
 
   async function setSpeed(rate, { remember = false } = {}) {
+    if (silenceFast) {
+      silenceFast = false;
+      silentSince = null;
+    }
     desiredRate = rate;
     selfRateChange = true;
     const ok = !!(await callPlayer('setSpeed', rate));
@@ -297,6 +317,8 @@ if (!globalThis.__oneClickYTContent) {
     preparedFor = id;
     videoStartedAt = Date.now();
     resetLoopFor(id);
+    loadSegments();
+    if (settings.silenceSkip) syncSilenceSkip();
 
     await maybeResume(video, id);
 
@@ -404,7 +426,14 @@ if (!globalThis.__oneClickYTContent) {
   let adObserver = null;
   let observedPlayer = null;
 
+  let adWallStart = 0;
+  let adLongest = 0;
+
   function speedThroughAd() {
+    const current = getVideo();
+    if (current && Number.isFinite(current.duration) && current.duration < 600) {
+      adLongest = Math.max(adLongest, current.duration);
+    }
     const skip = document.querySelector(SKIP_SELECTOR);
     if (skip) {
       skip.click();
@@ -421,6 +450,8 @@ if (!globalThis.__oneClickYTContent) {
     if (showing && !adActive && settings.skipAds) {
       adActive = true;
       adsSkipped += 1;
+      adWallStart = performance.now();
+      adLongest = 0;
       const video = getVideo();
       adRestore = video ? { muted: video.muted, rate: video.playbackRate } : null;
       speedThroughAd();
@@ -428,6 +459,7 @@ if (!globalThis.__oneClickYTContent) {
     } else if (!showing && adActive) {
       adActive = false;
       clearInterval(adTimer);
+      stats.ads += Math.max(0, adLongest - (performance.now() - adWallStart) / 1000);
       const video = getVideo();
       if (video && adRestore) {
         video.muted = adRestore.muted;
@@ -449,6 +481,219 @@ if (!globalThis.__oneClickYTContent) {
     adObserver = new MutationObserver(onPlayerClassChange);
     adObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
     onPlayerClassChange();
+  }
+
+  // ---- Silence skipping ---------------------------------------------------------------
+  // Listens to the audio through an analyser and fast-forwards while it's quiet,
+  // then drops back to the normal speed the moment speech returns.
+  const SILENCE_RMS = 0.01; // about -40 dBFS
+  const SILENCE_MIN_MS = 250;
+  const SILENCE_FACTOR = 2.5; // fast-forward relative to the normal speed
+  const SILENCE_MAX_RATE = 4; // Chrome mutes audio above 4x
+  let silenceTimer = null;
+  let silentSince = null;
+  let silenceFast = false;
+  let silenceNormalRate = 1;
+  let silenceBlocked = false;
+
+  function setRateQuietly(video, rate) {
+    selfRateChange = true;
+    video.playbackRate = rate;
+    setTimeout(() => { selfRateChange = false; }, 100);
+  }
+
+  function exitSilenceFast(video) {
+    if (!silenceFast) return;
+    silenceFast = false;
+    if (video) setRateQuietly(video, silenceNormalRate);
+  }
+
+  function checkSilence() {
+    const video = getVideo();
+    const graph = video && graphs.get(video);
+    if (!graph || video.paused || adActive || isAdShowing()) {
+      exitSilenceFast(video);
+      silentSince = null;
+      return;
+    }
+    graph.analyser.getFloatTimeDomainData(graph.buffer);
+    let sum = 0;
+    for (let i = 0; i < graph.buffer.length; i += 4) sum += graph.buffer[i] * graph.buffer[i];
+    const rms = Math.sqrt(sum / (graph.buffer.length / 4));
+    const now = performance.now();
+    if (rms < SILENCE_RMS) {
+      silentSince ??= now;
+      if (!silenceFast && now - silentSince >= SILENCE_MIN_MS) {
+        silenceNormalRate = video.playbackRate;
+        const fast = Math.min(SILENCE_MAX_RATE, Math.max(2, silenceNormalRate * SILENCE_FACTOR));
+        if (fast > silenceNormalRate) {
+          silenceFast = true;
+          setRateQuietly(video, fast);
+        }
+      }
+    } else {
+      silentSince = null;
+      exitSilenceFast(video);
+    }
+  }
+
+  async function syncSilenceSkip() {
+    clearInterval(silenceTimer);
+    silenceTimer = null;
+    const video = getVideo();
+    if (!settings.silenceSkip) {
+      exitSilenceFast(video);
+      silenceBlocked = false;
+      return;
+    }
+    silenceBlocked = video ? !(await ensureGraph(video)) : false;
+    silenceTimer = setInterval(checkSilence, 50);
+  }
+
+  // ---- SponsorBlock ------------------------------------------------------------------
+  const SEGMENT_LABELS = {
+    sponsor: 'sponsor', selfpromo: 'self-promotion', intro: 'intro', outro: 'outro',
+    interaction: 'reminder', music_offtopic: 'non-music part', preview: 'preview', filler: 'filler'
+  };
+  let segments = [];
+  let segmentsFor = null;
+  let segmentStatus = 'off';
+  const ignoredSegments = new Set();
+
+  async function loadSegments(force = false) {
+    const id = currentVideoId();
+    if (!settings.sponsorBlock || !id) {
+      segments = [];
+      segmentsFor = null;
+      segmentStatus = settings.sponsorBlock ? 'ok' : 'off';
+      return;
+    }
+    if (!force && id === segmentsFor) return;
+    segmentsFor = id;
+    segments = [];
+    ignoredSegments.clear();
+    try {
+      const result = await chrome.runtime.sendMessage({
+        type: 'sponsorblock:segments', videoId: id, categories: settings.sbCategories
+      });
+      if (segmentsFor !== id) return;
+      segments = result?.ok ? result.segments : [];
+      segmentStatus = result?.ok ? 'ok' : result?.reason || 'error';
+    } catch {
+      segmentStatus = 'error';
+    }
+  }
+
+  function checkSegments(video) {
+    if (!segments.length || video.paused || adActive || isAdShowing()) return;
+    const t = video.currentTime;
+    for (const segment of segments) {
+      if (ignoredSegments.has(segment.uuid)) continue;
+      if (t >= segment.start && t < segment.end - 0.4) {
+        const target = Math.min(segment.end, video.duration || segment.end);
+        stats.sponsor += Math.max(0, target - t) / (video.playbackRate || 1);
+        video.currentTime = target;
+        showPlayerToast(`Skipped ${SEGMENT_LABELS[segment.category] || segment.category}`, 'Undo', () => {
+          ignoredSegments.add(segment.uuid);
+          video.currentTime = segment.start;
+        });
+        return;
+      }
+    }
+  }
+
+  // ---- Time saved --------------------------------------------------------------------
+  // Seconds of wall-clock time saved versus watching at 1x, by source.
+  const stats = { speed: 0, silence: 0, sponsor: 0, ads: 0 };
+  let lastTick = performance.now();
+  const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD
+
+  async function flushStats() {
+    const delta = { ...stats };
+    if (!Object.values(delta).some((v) => v > 0.5)) return;
+    Object.keys(stats).forEach((key) => { stats[key] = 0; });
+    const { timeSaved = {} } = await chrome.storage.local.get('timeSaved');
+    const total = timeSaved.total || {};
+    const day = timeSaved.day === today() ? timeSaved.today || {} : {};
+    for (const [key, value] of Object.entries(delta)) {
+      total[key] = (total[key] || 0) + value;
+      day[key] = (day[key] || 0) + value;
+    }
+    await chrome.storage.local.set({ timeSaved: { total, day: today(), today: day } });
+  }
+
+  setInterval(() => {
+    const now = performance.now();
+    const dt = (now - lastTick) / 1000;
+    lastTick = now;
+    const video = getVideo();
+    if (!video) return;
+    if (!video.paused && !adActive && !isAdShowing() && dt < 1) {
+      const rate = video.playbackRate;
+      const normal = silenceFast ? silenceNormalRate : rate;
+      // Media time advanced minus wall time = time saved versus 1x.
+      // Split between your chosen speed and the silence fast-forward.
+      if (normal > 1) stats.speed += (dt * rate * (normal - 1)) / normal;
+      if (silenceFast) stats.silence += (dt * (rate - normal)) / normal;
+    }
+    checkSegments(video);
+  }, 200);
+  setInterval(flushStats, 15000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushStats(); });
+  window.addEventListener('pagehide', () => { flushStats(); });
+
+  // ---- Video filters ------------------------------------------------------------------
+  const filters = { brightness: 1, contrast: 1, saturate: 1, mirror: false };
+
+  function applyFilters() {
+    const root = document.documentElement;
+    const tinted = filters.brightness !== 1 || filters.contrast !== 1 || filters.saturate !== 1;
+    root.toggleAttribute('data-ocyt-filter', tinted);
+    root.toggleAttribute('data-ocyt-mirror', filters.mirror);
+    root.style.setProperty('--ocyt-brightness', String(filters.brightness));
+    root.style.setProperty('--ocyt-contrast', String(filters.contrast));
+    root.style.setProperty('--ocyt-saturate', String(filters.saturate));
+  }
+
+  function setFilters(change) {
+    for (const key of ['brightness', 'contrast', 'saturate']) {
+      if (change[key] !== undefined) filters[key] = Math.min(2, Math.max(0.3, Number(change[key]) || 1));
+    }
+    if (change.mirror !== undefined) filters.mirror = !!change.mirror;
+    if (change.reset) Object.assign(filters, { brightness: 1, contrast: 1, saturate: 1, mirror: false });
+    applyFilters();
+    return { ok: true, filters: { ...filters } };
+  }
+
+  // ---- Chapters --------------------------------------------------------------------------
+  // From YouTube's page data first, then from timestamps in the description.
+  const toSeconds = (stamp) => stamp.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+
+  function chaptersFromDescription() {
+    const box = document.querySelector('ytd-watch-metadata #description-inline-expander')
+      || document.querySelector('#description-inline-expander, ytd-watch-metadata #description, #description');
+    const text = box?.textContent || '';
+    const found = [];
+    for (const line of text.split('\n')) {
+      const match = line.match(/^\s*(?:[-•▶►]\s*)?\(?((?:\d{1,2}:)?\d{1,2}:\d{2})\)?\s*[-–—:|]?\s*(\S.*?)\s*$/);
+      if (match) found.push({ start: toSeconds(match[1]), title: match[2].slice(0, 120) });
+    }
+    const seen = new Set();
+    const list = found
+      .filter((c) => !seen.has(c.start) && seen.add(c.start))
+      .sort((a, b) => a.start - b.start);
+    return list.length >= 3 && list[0].start === 0 ? list : [];
+  }
+
+  const chapterCache = { id: null, list: [] };
+  async function getChapters() {
+    const id = currentVideoId();
+    if (!id) return { ok: true, videoId: null, chapters: [] };
+    if (chapterCache.id === id && chapterCache.list.length) return { ok: true, videoId: id, chapters: chapterCache.list };
+    let list = (await callPlayer('getChapters', id)) || [];
+    if (!list.length) list = chaptersFromDescription();
+    if (list.length) Object.assign(chapterCache, { id, list });
+    return { ok: true, videoId: id, chapters: list };
   }
 
   // ---- Auto HD -------------------------------------------------------------------
@@ -480,6 +725,7 @@ if (!globalThis.__oneClickYTContent) {
 
   document.addEventListener('yt-navigate-finish', () => {
     watchPlayer();
+    loadSegments();
     setTimeout(applyAutoHD, 800);
   });
 
@@ -500,7 +746,7 @@ if (!globalThis.__oneClickYTContent) {
       author: player.author || '',
       quality: player.quality || null,
       qualities: player.qualities || [],
-      speed: adActive ? (desiredRate ?? 1) : video.playbackRate,
+      speed: adActive ? (desiredRate ?? 1) : silenceFast ? silenceNormalRate : video.playbackRate,
       volume: boostLevel > 1 ? Math.round(boostLevel * 100) : (muted && !adActive ? 0 : baseVolume),
       currentTime: video.currentTime,
       duration: Number.isFinite(video.duration) ? video.duration : 0,
@@ -512,7 +758,12 @@ if (!globalThis.__oneClickYTContent) {
       isAd: !!player.isAd,
       adsSkipped,
       loop: { a: loopState.a, b: loopState.b, enabled: loopState.enabled },
-      repeat: video.loop
+      repeat: video.loop,
+      silenceFast,
+      silenceBlocked: settings.silenceSkip && silenceBlocked,
+      segmentStatus,
+      segments: segments.map(({ start, end, category }) => ({ start, end, category })),
+      filters: { ...filters }
     };
   }
 
@@ -523,6 +774,8 @@ if (!globalThis.__oneClickYTContent) {
     watchPlayer();
     applyAutoHD();
     prepareVideo();
+    loadSegments();
+    syncSilenceSkip();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -531,6 +784,8 @@ if (!globalThis.__oneClickYTContent) {
       if (key in settings) settings[key] = newValue ?? settings[key];
     }
     if (changes.focus) applyFocus();
+    if (changes.sponsorBlock || changes.sbCategories) loadSegments(true);
+    if (changes.silenceSkip) syncSilenceSkip();
     if (changes.skipAds) {
       watchPlayer();
       onPlayerClassChange();
@@ -571,6 +826,12 @@ if (!globalThis.__oneClickYTContent) {
       return { ok: true, repeat: video.loop };
     },
     captureFrame,
+    setFilters: (request) => setFilters(request),
+    getChapters,
+    flushStats: async () => {
+      await flushStats();
+      return { ok: true };
+    },
     setPaused: ({ value }) => {
       const video = getVideo();
       if (!video) return { ok: false };
