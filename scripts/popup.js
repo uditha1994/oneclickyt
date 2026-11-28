@@ -37,7 +37,7 @@ const el = {
   speedSlider: $('#speed-slider'),
   speedReadout: $('#speed-readout'),
   speedSteps: $$('[data-speed-step]'),
-  chips: $$('.chip'),
+  chips: $$('.chip[data-speed]'), // speed presets only — focus and segment chips have their own handlers
   volumeSlider: $('#volume-slider'),
   volumeReadout: $('#volume-readout'),
   boostLabel: $('#boost-label'),
@@ -50,7 +50,29 @@ const el = {
   toast: $('#toast'),
   // tabs
   tabs: $$('.tab'),
-  views: { controls: $('#view-controls'), tools: $('#view-tools'), notes: $('#view-notes') },
+  views: {
+    controls: $('#view-controls'), tools: $('#view-tools'), chapters: $('#view-chapters'),
+    notes: $('#view-notes'), smart: $('#view-smart')
+  },
+  // chapters
+  seekMarks: $('#seek-marks'),
+  chapterList: $('#chapter-list'),
+  chaptersEmpty: $('#chapters-empty'),
+  chaptersCount: $('#chapters-count'),
+  chapterPrev: $('#chapter-prev'),
+  chapterNext: $('#chapter-next'),
+  // picture
+  filterSliders: $$('[data-filter]'),
+  mirrorBtn: $('#mirror-btn'),
+  filtersReset: $('#filters-reset'),
+  // smart
+  savedTotal: $('#saved-total'),
+  savedToday: $('#saved-today'),
+  savedParts: $$('[data-saved]'),
+  sbSwitch: $('#sb-switch'),
+  sbCats: $('#sb-cats'),
+  sbChips: $$('[data-sb]'),
+  silenceSwitch: $('#silence-switch'),
   tabNotesCount: $('#tab-notes-count'),
   // tools
   seekLoop: $('#seek-loop'),
@@ -149,6 +171,8 @@ function createExtensionApi() {
     getSettings: (defaults) => chrome.storage.sync.get(defaults),
     setSetting: (key, value) => chrome.storage.sync.set({ [key]: value }),
     getLocal: (key) => chrome.storage.local.get(key).then((result) => result[key]),
+    hasSponsorPermission: () => chrome.permissions.contains({ origins: ['https://sponsor.ajay.app/*'] }),
+    requestSponsorPermission: () => chrome.permissions.request({ origins: ['https://sponsor.ajay.app/*'] }),
     setLocal: (key, value) =>
       (value === undefined ? chrome.storage.local.remove(key) : chrome.storage.local.set({ [key]: value })),
     openYouTube: () => {
@@ -163,6 +187,11 @@ function createPreviewApi() {
   const mode = new URLSearchParams(location.search).get('state');
   const store = { theme: 'system', skipAds: true, autoHD: true };
   const local = {
+    timeSaved: {
+      total: { speed: 5420, silence: 1310, sponsor: 905, ads: 290 },
+      day: new Date().toLocaleDateString('en-CA'),
+      today: { speed: 610, silence: 185, sponsor: 64, ads: 30 }
+    },
     'notes:prev1ew': {
       title: 'Designing calm interfaces', author: 'Studio Notes',
       items: [
@@ -179,8 +208,17 @@ function createPreviewApi() {
     qualities: ['hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'],
     speed: 1, volume: 100, currentTime: 312, duration: 1645, paused: false,
     theater: false, isWatch: true, pip: false, isAd: false, adsSkipped: 3,
-    videoId: 'prev1ew', loop: { a: 240, b: 330, enabled: true }, repeat: false
+    videoId: 'prev1ew', loop: { a: 240, b: 330, enabled: true }, repeat: false,
+    silenceFast: false, silenceBlocked: false, segmentStatus: 'ok',
+    segments: [{ start: 600, end: 655, category: 'sponsor' }, { start: 1590, end: 1645, category: 'outro' }],
+    filters: { brightness: 1, contrast: 1, saturate: 1, mirror: false }
   };
+  const previewChapters = [
+    { start: 0, title: 'Intro' }, { start: 95, title: 'Why calm interfaces matter' },
+    { start: 240, title: 'Rhythm & spacing' }, { start: 330, title: 'Motion with purpose' },
+    { start: 720, title: 'Restraint in practice' }, { start: 1080, title: 'Case study: a settings page' },
+    { start: 1290, title: 'Q&A' }
+  ];
   let last = Date.now();
   const tick = () => {
     const now = Date.now();
@@ -211,6 +249,16 @@ function createPreviewApi() {
       if (l.a === null || l.b === null) l.enabled = false;
       return { ok: true, loop: { ...l } };
     },
+    getChapters: () => ({ ok: true, videoId: state.videoId, chapters: mode === 'nochapters' ? [] : previewChapters }),
+    setFilters: (change) => {
+      const f = state.filters;
+      for (const key of ['brightness', 'contrast', 'saturate']) if (change[key] !== undefined) f[key] = Number(change[key]);
+      if (change.mirror !== undefined) f.mirror = !!change.mirror;
+      if (change.reset) Object.assign(f, { brightness: 1, contrast: 1, saturate: 1, mirror: false });
+      return { ok: true, filters: { ...f } };
+    },
+    flushStats: () => ({ ok: true }),
+    reloadSegments: () => ({ ok: true, status: 'ok' }),
     captureFrame: ({ mode }) => {
       if (mode === 'save') return { ok: true };
       const canvas = document.createElement('canvas');
@@ -227,9 +275,11 @@ function createPreviewApi() {
     getSettings: async (defaults) => ({ ...defaults, ...store }),
     setSetting: async (key, value) => { store[key] = value; },
     getLocal: async (key) => local[key],
+    hasSponsorPermission: async () => true,
+    requestSponsorPermission: async () => true,
     setLocal: async (key, value) => { local[key] = value; },
     openYouTube: () => window.open('https://www.youtube.com/', '_blank'),
-    version: '1.3.0'
+    version: '1.4.0'
   };
 }
 
@@ -358,6 +408,7 @@ function renderProgress() {
   setText(el.linkTime, formatTime(time));
   if (notes.draftTime === null) setText(el.noteStamp, formatTime(time));
   if (loop.a !== null && loop.b === null) renderLoopRegion();
+  renderChapterProgress(time);
 }
 
 function animateProgress() {
@@ -374,6 +425,7 @@ function syncClock(state) {
     at: performance.now()
   });
   setAttr(el.seek, 'aria-valuemax', String(Math.floor(clock.duration)));
+  renderSeekMarks();
 }
 
 function render(state) {
@@ -383,6 +435,7 @@ function render(state) {
   }
   el.empty.hidden = true;
   if (state.isAd) setAppState('ad', state.adsSkipped && el.skipAdsBtn.getAttribute('aria-pressed') === 'true' ? 'Skipping ad' : 'Ad playing');
+  else if (state.silenceFast) setAppState('live', 'Skipping silence');
   else setAppState('live', state.paused ? 'Paused' : 'Live');
 
   video.title = state.title || '';
@@ -390,12 +443,22 @@ function render(state) {
   if (state.videoId && state.videoId !== video.id) {
     video.id = state.videoId;
     loadNotes(video.id);
+    loadChapters(video.id);
   }
   if (!isHeld('loop') && state.loop) applyLoop({ ...state.loop, repeat: !!state.repeat });
 
   setText(el.title, state.title || 'Untitled video');
   el.title.title = state.title || '';
-  setText(el.author, state.author || 'YouTube');
+  if (!chapters.list.length) setText(el.author, state.author || 'YouTube');
+  if (JSON.stringify(state.segments || []) !== JSON.stringify(skipSegments)) {
+    skipSegments = state.segments || [];
+    renderSeekMarks(true);
+  }
+  if (!isHeld('filters') && state.filters) renderFilters(state.filters);
+  if (state.silenceBlocked && !silenceHintShown) {
+    silenceHintShown = true;
+    toast('Click the YouTube video once to start skipping silences', { error: true });
+  }
   el.now.classList.toggle('playing', !state.paused);
   if (!isHeld('seek')) syncClock(state);
 
@@ -419,6 +482,290 @@ function render(state) {
 }
 
 // ---------------------------------------------------------------------------
+// Chapters + seek-bar marks
+// ---------------------------------------------------------------------------
+const chapters = { videoId: null, list: [], index: -1, rows: [] };
+let skipSegments = [];
+let seekMarksKey = '';
+let silenceHintShown = false;
+
+const chapterEnd = (i) => chapters.list[i + 1]?.start ?? clock.duration;
+
+function chapterIndexAt(time) {
+  let index = -1;
+  for (let i = 0; i < chapters.list.length; i += 1) {
+    if (chapters.list[i].start <= time + 0.25) index = i;
+    else break;
+  }
+  return index;
+}
+
+async function loadChapters(id, attempt = 0) {
+  if (attempt === 0) {
+    Object.assign(chapters, { videoId: id, list: [], index: -1 });
+    renderChapters();
+  }
+  let response = null;
+  try {
+    response = await api.send('getChapters');
+  } catch { /* tab busy; retry below */ }
+  if (chapters.videoId !== id) return;
+  if (response?.chapters?.length) {
+    chapters.list = response.chapters;
+    renderChapters();
+    renderSeekMarks(true);
+  } else if (attempt < 3) {
+    // Description-based chapters can appear a moment after the page loads.
+    setTimeout(() => loadChapters(id, attempt + 1), 2500);
+  }
+}
+
+function renderChapters() {
+  const fragment = document.createDocumentFragment();
+  chapters.rows = chapters.list.map((chapter, i) => {
+    const li = document.createElement('li');
+    li.className = 'chapter';
+    const time = document.createElement('button');
+    time.type = 'button';
+    time.className = 'chapter-time';
+    time.textContent = formatTime(chapter.start);
+    const title = document.createElement('button');
+    title.type = 'button';
+    title.className = 'chapter-title';
+    title.textContent = chapter.title || `Chapter ${i + 1}`;
+    title.title = chapter.title;
+    const jump = () => seekTo(chapter.start);
+    time.addEventListener('click', jump);
+    title.addEventListener('click', jump);
+    const loopBtn = document.createElement('button');
+    loopBtn.type = 'button';
+    loopBtn.className = 'chapter-loop';
+    loopBtn.setAttribute('aria-label', `Loop chapter ${chapter.title}`);
+    loopBtn.title = 'Loop this chapter';
+    loopBtn.innerHTML = '<svg><use href="#i-loop"/></svg>';
+    loopBtn.addEventListener('click', () => loopChapter(i));
+    li.append(time, title, loopBtn);
+    fragment.append(li);
+    return li;
+  });
+  el.chapterList.replaceChildren(fragment);
+  el.chaptersEmpty.hidden = chapters.list.length > 0;
+  setText(el.chaptersCount, String(chapters.list.length));
+  el.chapterPrev.disabled = el.chapterNext.disabled = chapters.list.length === 0;
+  chapters.index = -1;
+  if (!chapters.list.length) {
+    el.author.classList.remove('now-chapter');
+    setText(el.author, video.author || 'YouTube');
+  }
+}
+
+function renderChapterProgress(time) {
+  if (!chapters.list.length) return;
+  const index = chapterIndexAt(time);
+  if (index !== chapters.index) {
+    chapters.rows[chapters.index]?.classList.remove('current');
+    chapters.rows[index]?.classList.add('current');
+    chapters.index = index;
+    const current = chapters.list[index];
+    el.author.classList.toggle('now-chapter', !!current);
+    setText(el.author, current ? current.title : video.author || 'YouTube');
+    el.author.title = current ? `Chapter ${index + 1} of ${chapters.list.length}` : '';
+    if (!el.views.chapters.hidden) scrollCurrentChapter();
+  }
+  const row = chapters.rows[index];
+  if (row) {
+    const start = chapters.list[index].start;
+    const span = Math.max(1, chapterEnd(index) - start);
+    row.style.setProperty('--p', `${Math.min(100, ((time - start) / span) * 100)}%`);
+  }
+  chapters.rows.forEach((li, i) => {
+    li.classList.toggle('looping', loop.enabled && loop.a === chapters.list[i].start && loop.b === chapterEnd(i));
+  });
+}
+
+function scrollCurrentChapter() {
+  chapters.rows[chapters.index]?.scrollIntoView({ block: 'nearest' });
+}
+
+function jumpChapter(direction) {
+  if (!chapters.list.length) {
+    toast('This video has no chapters', { error: true });
+    return;
+  }
+  const time = nowTime();
+  let index = Math.max(0, chapterIndexAt(time));
+  if (direction < 0) {
+    if (time - chapters.list[index].start < 3) index = Math.max(0, index - 1);
+  } else {
+    index = Math.min(chapters.list.length - 1, index + 1);
+  }
+  seekTo(chapters.list[index].start);
+  toast(chapters.list[index].title || `Chapter ${index + 1}`);
+}
+
+function loopChapter(i) {
+  const chapter = chapters.list[i];
+  updateLoop({ a: chapter.start, b: chapterEnd(i) }, () => `Looping “${chapter.title}”`);
+}
+
+function renderSeekMarks(force = false) {
+  const { duration } = clock;
+  const key = `${video.id}|${Math.round(duration)}|${chapters.list.length}|${skipSegments.length}`;
+  if (!force && key === seekMarksKey) return;
+  seekMarksKey = key;
+  const fragment = document.createDocumentFragment();
+  if (duration) {
+    for (const chapter of chapters.list.slice(1)) {
+      const tick = document.createElement('span');
+      tick.className = 'tick';
+      tick.style.left = `${(chapter.start / duration) * 100}%`;
+      fragment.append(tick);
+    }
+    for (const segment of skipSegments) {
+      const mark = document.createElement('span');
+      mark.className = 'seg-mark';
+      mark.dataset.cat = segment.category;
+      mark.style.left = `${(segment.start / duration) * 100}%`;
+      mark.style.width = `${((segment.end - segment.start) / duration) * 100}%`;
+      fragment.append(mark);
+    }
+  }
+  el.seekMarks.replaceChildren(fragment);
+}
+
+// ---------------------------------------------------------------------------
+// Picture filters
+// ---------------------------------------------------------------------------
+const sendFilters = throttle((change) => command('setFilters', change), 60);
+
+function renderFilters(filters) {
+  el.filterSliders.forEach((slider) => {
+    const value = filters[slider.dataset.filter] ?? 1;
+    slider.value = value;
+    setFill(slider);
+    const out = $(`[data-filter-out="${slider.dataset.filter}"]`);
+    setText(out, `${Math.round(value * 100)}%`);
+    out.classList.toggle('changed', Math.abs(value - 1) > 0.001);
+  });
+  setPressed(el.mirrorBtn, filters.mirror);
+}
+
+function bindFilters() {
+  el.filterSliders.forEach((slider) => {
+    setFill(slider);
+    slider.addEventListener('input', () => {
+      hold('filters');
+      const key = slider.dataset.filter;
+      const value = Number(slider.value);
+      setFill(slider);
+      const out = $(`[data-filter-out="${key}"]`);
+      setText(out, `${Math.round(value * 100)}%`);
+      out.classList.toggle('changed', Math.abs(value - 1) > 0.001);
+      sendFilters({ [key]: value });
+    });
+    // Double-click a slider to put it back to 100%.
+    slider.addEventListener('dblclick', () => {
+      slider.value = 1;
+      slider.dispatchEvent(new Event('input'));
+    });
+  });
+  el.mirrorBtn.addEventListener('click', async () => {
+    hold('filters');
+    const next = el.mirrorBtn.getAttribute('aria-pressed') !== 'true';
+    setPressed(el.mirrorBtn, next);
+    if (await command('setFilters', { mirror: next })) toast(next ? 'Video mirrored' : 'Mirror off');
+  });
+  el.filtersReset.addEventListener('click', async () => {
+    hold('filters');
+    const response = await command('setFilters', { reset: true });
+    if (response?.filters) {
+      renderFilters(response.filters);
+      toast('Picture reset');
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Smart tab: time saved + automations
+// ---------------------------------------------------------------------------
+function formatSaved(seconds) {
+  const s = Math.round(seconds || 0);
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+async function refreshSaved() {
+  const saved = (await api.getLocal('timeSaved')) || {};
+  const total = saved.total || {};
+  const isToday = saved.day === new Date().toLocaleDateString('en-CA');
+  const today = isToday ? saved.today || {} : {};
+  const sum = (o) => Object.values(o).reduce((a, b) => a + (b || 0), 0);
+  setText(el.savedTotal, formatSaved(sum(total)));
+  setText(el.savedToday, `Today ${formatSaved(sum(today))}`);
+  el.savedParts.forEach((part) => setText(part, formatSaved(total[part.dataset.saved])));
+}
+
+function bindSmart(settings) {
+  const renderSponsor = () => {
+    setAttr(el.sbSwitch, 'aria-checked', String(!!settings.sponsorBlock));
+    el.sbCats.classList.toggle('off', !settings.sponsorBlock);
+    el.sbChips.forEach((chip) => setPressed(chip, settings.sbCategories.includes(chip.dataset.sb)));
+  };
+  renderSponsor();
+
+  el.sbSwitch.addEventListener('click', async () => {
+    if (settings.sponsorBlock) {
+      settings.sponsorBlock = false;
+      renderSponsor();
+      api.setSetting('sponsorBlock', false);
+      toast('Sponsor skipping off');
+      return;
+    }
+    // Save first: if the permission prompt closes the popup, the choice is kept.
+    settings.sponsorBlock = true;
+    renderSponsor();
+    await api.setSetting('sponsorBlock', true);
+    let granted = false;
+    try { granted = await api.requestSponsorPermission(); } catch { granted = false; }
+    if (!granted) {
+      settings.sponsorBlock = false;
+      renderSponsor();
+      api.setSetting('sponsorBlock', false);
+      toast('SponsorBlock needs permission to load segments', { error: true });
+      return;
+    }
+    api.send('reloadSegments').catch(() => {});
+    toast('Skipping sponsors & filler');
+  });
+
+  el.sbChips.forEach((chip) => chip.addEventListener('click', () => {
+    const key = chip.dataset.sb;
+    const has = settings.sbCategories.includes(key);
+    if (has && settings.sbCategories.length === 1) {
+      toast('Keep at least one type', { error: true });
+      return;
+    }
+    settings.sbCategories = has ? settings.sbCategories.filter((c) => c !== key) : [...settings.sbCategories, key];
+    renderSponsor();
+    api.setSetting('sbCategories', settings.sbCategories);
+  }));
+
+  setAttr(el.silenceSwitch, 'aria-checked', String(!!settings.silenceSkip));
+  el.silenceSwitch.addEventListener('click', () => {
+    settings.silenceSkip = !settings.silenceSkip;
+    setAttr(el.silenceSwitch, 'aria-checked', String(settings.silenceSkip));
+    silenceHintShown = false;
+    api.setSetting('silenceSkip', settings.silenceSkip);
+    toast(`Silence skipping ${settings.silenceSkip ? 'on' : 'off'}`);
+  });
+
+  el.chapterPrev.addEventListener('click', () => jumpChapter(-1));
+  el.chapterNext.addEventListener('click', () => jumpChapter(1));
+}
+
+// ---------------------------------------------------------------------------
 // Tabs
 // ---------------------------------------------------------------------------
 function showView(name) {
@@ -430,6 +777,8 @@ function showView(name) {
   });
   Object.entries(el.views).forEach(([key, view]) => { view.hidden = key !== name; });
   try { localStorage.setItem('oneclickyt-tab', name); } catch { /* storage blocked */ }
+  if (name === 'smart') refreshSaved();
+  if (name === 'chapters') scrollCurrentChapter();
 }
 
 function bindTabs() {
@@ -921,6 +1270,8 @@ function bindControls(settings) {
   });
 
   bindNotes();
+  bindFilters();
+  bindSmart(settings);
 
   // Keyboard shortcuts, mirroring YouTube's own where they exist.
   const shortcuts = {
@@ -928,6 +1279,8 @@ function bindControls(settings) {
     a: () => setLoopPoint('a'),
     b: () => setLoopPoint('b'),
     s: copyFrame,
+    ',': () => jumpChapter(-1),
+    '.': () => jumpChapter(1),
     n: () => {
       showView('notes');
       el.noteInput.focus();
@@ -975,11 +1328,17 @@ async function poll() {
   const [settings, connection] = await Promise.all([
     api.getSettings({
       theme: 'system', skipAds: false, autoHD: false, resume: true, channelSpeed: false,
-      focus: { recs: false, comments: false, shorts: false, endcards: false }
+      focus: { recs: false, comments: false, shorts: false, endcards: false },
+      sponsorBlock: false, sbCategories: ['sponsor', 'selfpromo', 'interaction'], silenceSkip: false
     }),
     api.connect()
   ]);
   applyTheme(settings.theme);
+  // The permission can be revoked from chrome://extensions; reflect that.
+  if (settings.sponsorBlock && !(await api.hasSponsorPermission())) {
+    settings.sponsorBlock = false;
+    api.setSetting('sponsorBlock', false);
+  }
   bindTabs();
   bindControls(settings);
 
@@ -994,5 +1353,7 @@ async function poll() {
 
   await poll();
   requestAnimationFrame(animateProgress);
+  // Pull this tab's unsaved time-saved seconds into storage, then show them.
+  api.send('flushStats').catch(() => {}).finally(refreshSaved);
   setInterval(poll, POLL_MS);
 })();
