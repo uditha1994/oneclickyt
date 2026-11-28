@@ -27,7 +27,7 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Chapter navigation | YouTube itself (hard to reach in the player) | **v1.4** |
 | Brightness / contrast / mirror | Enhancer for YouTube | **v1.4** |
 | Time-saved stats | SmartPlay | **v1.4** |
-| Transcript search & export | YTubeTranscript, TubeNotes | Later (fragile: caption URLs now need player-generated params) |
+| Transcript search & export | YTubeTranscript, TubeNotes | Next (fragile: caption URLs now need player-generated params) |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
