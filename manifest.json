@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "OneClickYT",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "description": "One-click YouTube controls, plus transcripts, timestamped notes and smart skipping for people who learn from video",
     "minimum_chrome_version": "123",
     "icons": {
@@ -18,11 +18,15 @@
             "128": "assets/icon128.png"
         }
     },
+    "side_panel": {
+        "default_path": "popup.html?panel"
+    },
     "permissions": [
         "activeTab",
         "scripting",
         "storage",
-        "contextMenus"
+        "contextMenus",
+        "sidePanel"
     ],
     "optional_host_permissions": [
         "https://sponsor.ajay.app/*"

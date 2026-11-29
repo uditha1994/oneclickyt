@@ -104,7 +104,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.6.0'
+    version: '1.7.0'
   };
 }
 
@@ -385,6 +385,20 @@ function renderNote(video, note, pattern) {
 
   const tools = document.createElement('div');
   tools.className = 'note-tools';
+  if (note.end) {
+    // YouTube's embed player starts and stops at exact seconds: the link plays just the clip.
+    const share = button('Copy a link that plays only this clip', 'link');
+    share.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(
+          `https://www.youtube.com/embed/${video.id}?start=${Math.floor(note.t)}&end=${Math.ceil(note.end)}&autoplay=1`);
+        toast(`Clip link copied · plays ${timeLabel(note)} only`);
+      } catch {
+        toast('Clipboard blocked');
+      }
+    });
+    tools.append(share);
+  }
   const edit = button('Edit note', 'pencil');
   edit.addEventListener('click', () => startEdit(video, note, li, text));
   const del = button('Delete note', 'x');
