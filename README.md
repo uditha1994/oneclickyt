@@ -16,6 +16,7 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 
 ### 🧰 Tools (for professionals)
 - **Loop**: Off / A–B / whole video. Set A and B at the current moment; the loop region is drawn on the seek bar
+- **Clips**: save the A–B range as a named clip (`C`). Clips live with your notes; click one to play it on loop
 - **Capture & share**: copy the current frame straight into slides or docs, save it as PNG, or copy a link that starts at this exact moment
 - **Picture**: brightness, contrast and colour for dark or washed-out recordings, plus mirror
 
@@ -26,7 +27,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Transcript**: the full transcript with chapter headings, following along as the video plays. Click any line to jump there
 - **Search** (`/`): matches are highlighted in the text *and* marked on the seek bar, so you see where a word is said
   across the whole video; `Enter` steps through them
-- **Quote into notes**: one click adds a transcript line to your notes at its timestamp
+- **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
+  `Shift`+click a second line to select a whole passage, then save it as one clip or copy it
 - **Export**: copy the transcript, or save it as Markdown with clickable timestamps; any caption language the video has
 
 ### 📝 Notes
@@ -34,7 +36,10 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - Click a note's time to jump back; notes are saved per video on your device
 - Export as **Markdown** (copy or download .md) with clickable `youtu.be/…?t=` links, ready for Notion, Obsidian or Docs
 - **Notes library**: every note from every video on one page. Search across all of them, edit in place, filter to
-  bookmarks, export everything as one Markdown file, and back up / restore your notes as JSON
+  bookmarks or clips, export everything as one Markdown file, and back up / restore your notes as JSON
+- **Sync** (opt-in, from the library): notes follow you to other computers signed in to the same Chrome profile.
+  Changes from two computers are merged, never overwritten. Chrome allows 8 KB per video and about 100 KB in total;
+  videos that don't fit stay on the computer they were written on
 
 ### ⚡ Smart
 - **Time saved**: how much time speed, silence skipping, sponsor skipping and ad skipping saved you, in total and today
@@ -59,10 +64,12 @@ Press `?` in the popup to see them all.
 | `[` / `]` | Slower / faster (0.25x) |
 | `M` | Mute / unmute |
 | `A` / `B` | Set loop start / end |
+| `C` | Save A–B as a clip |
 | `S` | Copy the current frame |
 | `,` / `.` | Previous / next chapter |
 | `N` | New note |
 | `/` | Search the transcript |
+| `Shift`+click | Select transcript lines |
 | `T` / `I` | Theater mode / mini player |
 
 ### 🌐 Shortcuts anywhere in Chrome
@@ -110,7 +117,7 @@ scripts/popup.js       Popup controller: polls tab state, sends commands, transc
 scripts/library.js     Notes library: search, edit, export, backup and restore
 scripts/content.js     Isolated content script: message router, volume boost, skipping, memory, shortcuts
 scripts/page-bridge.js MAIN-world script that talks to YouTube's player API (chapters, transcripts)
-scripts/background.js  Service worker: menus, SponsorBlock lookups, routing global shortcuts
+scripts/background.js  Service worker: menus, SponsorBlock lookups, global shortcuts, notes sync
 ```
 
 ### Previewing the popup UI

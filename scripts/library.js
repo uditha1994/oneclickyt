@@ -1,6 +1,7 @@
 // OneClickYT notes library: every video's notes on one page.
 // Notes live in chrome.storage.local as `notes:<videoId>` →
-// { title, author, updatedAt, items: [{ id, t, text, bookmark? }] }.
+// { title, author, updatedAt, items: [{ id, t, text, bookmark?, end? }] }.
+// A note with an `end` is a clip: a saved range of the video.
 // Opened outside the extension (as a plain file), it runs on sample data.
 
 const $ = (selector) => document.querySelector(selector);
@@ -9,7 +10,9 @@ const el = {
   stats: $('#stats'),
   search: $('#search'),
   sort: $('#sort'),
-  onlyBookmarks: $('#only-bookmarks'),
+  filters: [...document.querySelectorAll('[data-filter]')],
+  sync: $('#sync'),
+  syncLabel: $('#sync-label'),
   index: $('#index'),
   feed: $('#feed'),
   empty: $('#empty'),
@@ -40,6 +43,16 @@ function createExtensionStore() {
     onChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
       if (area === 'local' && Object.keys(changes).some((key) => NOTE_KEY.test(key))) listener();
     }),
+    getSync: async () => {
+      const [{ syncNotes = false }, { syncStatus = null }] = await Promise.all([
+        chrome.storage.sync.get({ syncNotes: false }), chrome.storage.local.get('syncStatus')
+      ]);
+      return { on: syncNotes, status: syncStatus };
+    },
+    setSync: (on) => chrome.storage.sync.set({ syncNotes: on }),
+    onSyncChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
+      if ((area === 'sync' && changes.syncNotes) || (area === 'local' && changes.syncStatus)) listener();
+    }),
     commands: () => chrome.commands?.getAll?.() ?? Promise.resolve([]),
     version: chrome.runtime.getManifest().version
   };
@@ -55,6 +68,7 @@ function createPreviewStore() {
         { id: 'a1', t: 74, text: 'Rhythm: use a 4px baseline and stick to it' },
         { id: 'a2', t: 251, text: 'Motion should explain state changes, never decorate' },
         { id: 'a3', t: 298, text: 'Restraint checklist:\n1. one accent colour\n2. one display size' },
+        { id: 'a5', t: 330, end: 420, text: 'Motion demo — the panel slide' },
         { id: 'a4', t: 618, text: 'Bookmark · Motion with purpose', bookmark: true }
       ]
     },
@@ -78,14 +92,19 @@ function createPreviewStore() {
     }
   };
   const listeners = [];
+  const syncListeners = [];
+  let syncOn = false;
   const notify = () => listeners.forEach((listener) => listener());
   return {
     getAll: async () => structuredClone(data),
     set: async (values) => { Object.assign(data, structuredClone(values)); notify(); },
     remove: async (keys) => { [].concat(keys).forEach((key) => delete data[key]); notify(); },
     onChange: (listener) => listeners.push(listener),
+    getSync: async () => ({ on: syncOn, status: syncOn ? { state: 'ok', synced: 3, at: Date.now() } : null }),
+    setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
+    onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.5.0'
+    version: '1.6.0'
   };
 }
 
@@ -94,6 +113,7 @@ function createPreviewStore() {
 // ---------------------------------------------------------------------------
 let videos = []; // [{ id, key, title, author, updatedAt, items }]
 let editing = null; // note id being edited; re-renders wait while it's open
+let filter = 'all'; // all | bookmarks | clips
 let refreshPending = false;
 
 async function load() {
@@ -111,9 +131,17 @@ async function load() {
   render();
 }
 
+// Keep only known fields, so nothing unexpected is stored or restored.
+function cleanNote({ id, t, text, bookmark, end }) {
+  const note = { id, t, text };
+  if (bookmark) note.bookmark = true;
+  if (Number.isFinite(end) && end > t) note.end = end;
+  return note;
+}
+
 const toStored = (video) => ({
   title: video.title, author: video.author, updatedAt: Date.now(),
-  items: video.items.map(({ id, t, text, bookmark }) => (bookmark ? { id, t, text, bookmark } : { id, t, text }))
+  items: video.items.map(cleanNote)
 });
 
 // ---------------------------------------------------------------------------
@@ -140,6 +168,7 @@ const relativeTime = (() => {
   };
 })();
 
+const timeLabel = (note) => (note.end ? `${formatTime(note.t)}–${formatTime(note.end)}` : formatTime(note.t));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const watchUrl = (id, t) => `https://www.youtube.com/watch?v=${id}${t ? `&t=${Math.floor(t)}s` : ''}`;
 const shortUrl = (id, t) => `https://youtu.be/${id}${t ? `?t=${Math.floor(t)}` : ''}`;
@@ -209,7 +238,7 @@ function download(text, filename, type) {
 function visibleVideos() {
   const query = el.search.value.trim();
   const pattern = query ? new RegExp(escapeRegExp(query), 'i') : null;
-  const onlyBookmarks = el.onlyBookmarks.checked;
+  const kind = filter;
   const sorters = {
     recent: (a, b) => b.updatedAt - a.updatedAt,
     title: (a, b) => a.title.localeCompare(b.title),
@@ -219,7 +248,8 @@ function visibleVideos() {
     .map((video) => {
       const metaMatch = !!pattern && (pattern.test(video.title) || pattern.test(video.author));
       const items = video.items.filter((note) =>
-        (!onlyBookmarks || note.bookmark) && (!pattern || metaMatch || pattern.test(note.text)));
+        (kind === 'all' || (kind === 'bookmarks' ? note.bookmark : !!note.end))
+        && (!pattern || metaMatch || pattern.test(note.text)));
       return { video, items };
     })
     .filter(({ items }) => items.length)
@@ -236,10 +266,13 @@ function render() {
   const pattern = query ? new RegExp(escapeRegExp(query), 'gi') : null;
   const shown = visibleVideos();
   const total = videos.reduce((sum, video) => sum + video.items.length, 0);
-  const bookmarks = videos.reduce((sum, video) => sum + video.items.filter((n) => n.bookmark).length, 0);
+  const count = (test) => videos.reduce((sum, video) => sum + video.items.filter(test).length, 0);
+  const bookmarks = count((n) => n.bookmark);
+  const clips = count((n) => n.end);
 
   el.stats.textContent = total
-    ? `${plural(total, 'note')} · ${plural(videos.length, 'video')}${bookmarks ? ` · ${plural(bookmarks, 'bookmark')}` : ''}`
+    ? [plural(total, 'note'), plural(videos.length, 'video'), bookmarks && plural(bookmarks, 'bookmark'), clips && plural(clips, 'clip')]
+      .filter(Boolean).join(' · ')
     : 'Nothing saved yet';
   document.body.classList.toggle('is-empty', !videos.length);
   el.exportMd.disabled = el.backup.disabled = !videos.length;
@@ -333,16 +366,17 @@ function renderCard(video, items, pattern) {
 
 function renderNote(video, note, pattern) {
   const li = document.createElement('li');
-  li.className = note.bookmark ? 'note bookmark' : 'note';
+  li.className = note.bookmark ? 'note bookmark' : note.end ? 'note clip' : 'note';
 
   const time = document.createElement('a');
   time.className = 'time';
   time.href = watchUrl(video.id, note.t);
   time.target = '_blank';
   time.rel = 'noopener';
-  time.title = 'Open the video at this moment';
+  time.title = note.end ? 'Open the video at the start of this clip' : 'Open the video at this moment';
   if (note.bookmark) time.append(icon('star'));
-  time.append(formatTime(note.t));
+  if (note.end) time.append(icon('loop'));
+  time.append(timeLabel(note));
 
   const text = document.createElement('p');
   text.className = 'text';
@@ -371,7 +405,7 @@ function startEdit(video, note, li, textNode) {
   const area = document.createElement('textarea');
   area.value = note.text;
   area.rows = Math.min(8, Math.max(2, note.text.split('\n').length + 1));
-  area.setAttribute('aria-label', `Edit note at ${formatTime(note.t)}`);
+  area.setAttribute('aria-label', `Edit note at ${timeLabel(note)}`);
   textNode.replaceWith(area);
   area.focus();
   area.setSelectionRange(area.value.length, area.value.length);
@@ -433,7 +467,7 @@ function videoMarkdown(video) {
     `${video.author ? `${video.author} · ` : ''}${shortUrl(video.id)}`,
     '',
     ...video.items.map((n) =>
-      `- [${formatTime(n.t)}](${shortUrl(video.id, n.t)}) ${n.bookmark ? '★ ' : ''}${n.text.replace(/\n/g, '\n  ')}`),
+      `- [${timeLabel(n)}](${shortUrl(video.id, n.t)}) ${n.bookmark ? '★ ' : ''}${n.text.replace(/\n/g, '\n  ')}`),
     ''
   ].join('\n');
 }
@@ -483,7 +517,7 @@ async function restore(file) {
       title: current?.title || String(value.title || 'Untitled video'),
       author: current?.author || String(value.author || ''),
       updatedAt: Date.now(),
-      items: [...(current?.items || []), ...fresh.map(({ id, t, text, bookmark }) => (bookmark ? { id, t, text, bookmark: true } : { id, t, text }))]
+      items: [...(current?.items || []), ...fresh.map(cleanNote)]
     };
   }
   if (!added) {
@@ -492,6 +526,45 @@ async function restore(file) {
   }
   await store.set(updates);
   toast(`Restored ${plural(added, 'note')} from ${plural(Object.keys(updates).length, 'video')}`);
+}
+
+// ---------------------------------------------------------------------------
+// Sync across computers (chrome.storage.sync, done by the service worker)
+// ---------------------------------------------------------------------------
+const SYNC_LABELS = {
+  off: ['Sync off', 'Sync notes across computers signed in to this Chrome profile'],
+  pending: ['Syncing…', 'Merging notes with your other computers'],
+  ok: ['Synced', ''],
+  partial: ['Synced · some too big', ''],
+  full: ['Sync storage full', 'Chrome gives extensions about 100 KB of sync storage. Older notes stay on this computer.'],
+  error: ['Sync paused', 'Chrome sync didn’t accept the last change. It will try again with your next edit.']
+};
+
+async function renderSync() {
+  const { on, status } = await store.getSync();
+  const state = on ? status?.state || 'pending' : 'off';
+  const [label, defaultTitle] = SYNC_LABELS[state] || SYNC_LABELS.ok;
+  el.sync.setAttribute('aria-pressed', String(on));
+  el.sync.dataset.state = state;
+  el.syncLabel.textContent = label;
+  let title = defaultTitle;
+  if (on && (state === 'ok' || state === 'partial')) {
+    title = `${plural(status.synced || 0, 'video')} synced${status.at ? ` · ${relativeTime(status.at)}` : ''}`;
+    if (status.tooBig?.length) {
+      title += `\nToo many notes to sync (Chrome allows 8 KB per video): ${status.tooBig.slice(0, 5).join(', ')}`;
+    }
+    title += '\nClick to stop syncing. Notes stay on this computer.';
+  }
+  el.sync.title = title;
+  el.sync.setAttribute('aria-label', `${label}. ${title}`);
+}
+
+async function toggleSync() {
+  const { on } = await store.getSync();
+  await store.setSync(!on);
+  toast(on
+    ? 'Sync off — your notes stay on this computer'
+    : 'Notes now sync to your other computers signed in to Chrome');
 }
 
 // ---------------------------------------------------------------------------
@@ -515,7 +588,14 @@ async function restore(file) {
     }
   });
   el.sort.addEventListener('change', render);
-  el.onlyBookmarks.addEventListener('change', render);
+  el.filters.forEach((btn) => btn.addEventListener('click', () => {
+    filter = btn.dataset.filter;
+    el.filters.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    render();
+  }));
+  el.sync.addEventListener('click', toggleSync);
+  store.onSyncChange(renderSync);
+  renderSync();
   el.exportMd.addEventListener('click', exportMarkdown);
   el.backup.addEventListener('click', backup);
   el.restore.addEventListener('click', () => el.restoreFile.click());

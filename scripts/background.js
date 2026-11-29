@@ -164,3 +164,193 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     .catch(() => sendResponse({ ok: false, reason: 'network' }));
   return true;
 });
+
+// ---- Notes sync ------------------------------------------------------------------
+// Opt-in: the library's Sync button sets `syncNotes` in sync storage, so turning it
+// on reaches every computer on the same Chrome profile. Each video's notes are one
+// sync item under the same `notes:<id>` key as in local storage.
+//
+// Copies are merged, never overwritten, so changes from two computers can't erase
+// each other: notes are combined by id (for the same note, the copy from the more
+// recently updated record wins), and a deleted note travels as a small
+// `deleted: { id: time }` marker that removes it everywhere. Markers expire after
+// 60 days. Chrome allows 8 KB per item and about 100 KB in total; videos that
+// don't fit stay on this computer and are listed in the status.
+const NOTE_KEY = /^notes:[\w-]{6,20}$/;
+const TOMBS = 'syncTombs'; // local: { key: { noteId: deletedAt } } not yet in sync
+const SYNC_STATUS = 'syncStatus'; // local: shown by the library
+const TOMB_TTL = 60 * 86400000;
+const ITEM_LIMIT = (chrome.storage.sync.QUOTA_BYTES_PER_ITEM || 8192) - 96;
+const encoder = new TextEncoder();
+const itemSize = (key, value) => encoder.encode(key + JSON.stringify(value)).length;
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const EMPTY = { title: '', author: '', updatedAt: 0, items: [] };
+
+let syncChain = Promise.resolve();
+const inSyncChain = (task) => {
+  syncChain = syncChain.then(task).catch((error) => setSyncStatus({ state: 'error', error: String(error) }));
+  return syncChain;
+};
+
+const isSyncOn = async () => (await chrome.storage.sync.get({ syncNotes: false })).syncNotes;
+
+function mergeRecords(a, b) {
+  const now = Date.now();
+  const deleted = {};
+  for (const source of [a.deleted, b.deleted]) {
+    for (const [id, at] of Object.entries(source || {})) {
+      if (now - at < TOMB_TTL) deleted[id] = Math.max(deleted[id] || 0, at);
+    }
+  }
+  const [older, newer] = (a.updatedAt || 0) <= (b.updatedAt || 0) ? [a, b] : [b, a];
+  const items = new Map();
+  for (const note of older.items || []) items.set(note.id, note);
+  for (const note of newer.items || []) items.set(note.id, note);
+  return {
+    title: newer.title || older.title || '',
+    author: newer.author || older.author || '',
+    updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0),
+    items: [...items.values()].filter((note) => !(note.id in deleted)).sort((x, y) => x.t - y.t),
+    deleted
+  };
+}
+
+const toLocal = ({ deleted, ...record }) => (record.items.length ? record : undefined);
+const toRemote = (record) => (record.items.length || Object.keys(record.deleted).length ? record : undefined);
+
+async function setSyncStatus(extra = {}) {
+  const [remote, { [SYNC_STATUS]: previous = {} }] = await Promise.all([
+    chrome.storage.sync.get(null), chrome.storage.local.get(SYNC_STATUS)
+  ]);
+  const synced = Object.entries(remote).filter(([key, value]) => NOTE_KEY.test(key) && value?.items?.length).length;
+  const tooBig = extra.tooBig ?? previous.tooBig ?? [];
+  const state = extra.state || (tooBig.length ? 'partial' : 'ok');
+  await chrome.storage.local.set({ [SYNC_STATUS]: { state, synced, tooBig, at: Date.now(), error: extra.error || '' } });
+}
+
+// Merge every given key between local and sync storage, writing each side once.
+async function syncKeys(keys, removed = new Map()) {
+  const [local, remote, { [TOMBS]: tombs = {} }] = await Promise.all([
+    chrome.storage.local.get(keys), chrome.storage.sync.get(keys), chrome.storage.local.get(TOMBS)
+  ]);
+  const now = Date.now();
+  const localSet = {};
+  const localRemove = [];
+  const remoteSet = {};
+  const remoteRemove = [];
+  for (const key of keys) {
+    const l = local[key];
+    const r = remote[key];
+    const pending = { ...tombs[key] };
+    for (const id of removed.get(key) || []) {
+      if (!(id in pending) && !(id in (r?.deleted || {}))) pending[id] = now;
+    }
+    const merged = mergeRecords({ ...(l || EMPTY), deleted: pending }, r || { ...EMPTY, deleted: {} });
+    const nextLocal = toLocal(merged);
+    const nextRemote = toRemote(merged);
+    if (!same(nextLocal, l)) nextLocal ? (localSet[key] = nextLocal) : localRemove.push(key);
+    if (!same(nextRemote, r)) nextRemote ? (remoteSet[key] = nextRemote) : remoteRemove.push(key);
+    tombs[key] = merged.deleted; // kept until it's safely in sync
+  }
+
+  if (Object.keys(localSet).length) await chrome.storage.local.set(localSet);
+  if (localRemove.length) await chrome.storage.local.remove(localRemove);
+  if (remoteRemove.length) await chrome.storage.sync.remove(remoteRemove);
+
+  // Sync writes: one call when everything fits, else key by key until full.
+  const tooBig = [];
+  const fits = Object.entries(remoteSet).filter(([key, value]) => {
+    if (itemSize(key, value) <= ITEM_LIMIT) return true;
+    tooBig.push(value.title || key.slice(6));
+    return false;
+  });
+  let full = false;
+  const written = new Set();
+  const write = async (entries) => {
+    await chrome.storage.sync.set(Object.fromEntries(entries));
+    entries.forEach(([key]) => written.add(key));
+  };
+  try {
+    if (fits.length) await write(fits);
+  } catch (error) {
+    if (!/quota/i.test(String(error))) throw error;
+    for (const entry of fits) {
+      try {
+        await write([entry]);
+      } catch {
+        full = true;
+        break;
+      }
+    }
+  }
+  // Markers that reached sync no longer need a local copy.
+  for (const key of keys) {
+    if (written.has(key) || (!(key in remoteSet) && !full)) delete tombs[key];
+    else if (!Object.keys(tombs[key] || {}).length) delete tombs[key];
+  }
+  await chrome.storage.local.set({ [TOMBS]: tombs });
+  return { full, tooBig };
+}
+
+async function syncAll() {
+  const [local, remote] = await Promise.all([chrome.storage.local.get(null), chrome.storage.sync.get(null)]);
+  const keys = [...new Set([...Object.keys(local), ...Object.keys(remote)])].filter((key) => NOTE_KEY.test(key));
+  const { full, tooBig } = await syncKeys(keys);
+  await setSyncStatus(full ? { state: 'full', tooBig } : { tooBig });
+}
+
+// Local edits are batched: Chrome allows 120 sync writes a minute.
+const pendingKeys = new Map(); // key -> Set of removed note ids
+let pushTimer = null;
+function queueLocalChange(key, change) {
+  const removed = pendingKeys.get(key) || new Set();
+  const after = new Set((change.newValue?.items || []).map((note) => note.id));
+  for (const note of change.oldValue?.items || []) if (!after.has(note.id)) removed.add(note.id);
+  pendingKeys.set(key, removed);
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    const batch = new Map(pendingKeys);
+    pendingKeys.clear();
+    inSyncChain(async () => {
+      if (!(await isSyncOn())) return;
+      const { full, tooBig } = await syncKeys([...batch.keys()], batch);
+      const { [SYNC_STATUS]: status = {} } = await chrome.storage.local.get(SYNC_STATUS);
+      const titles = new Set(tooBig);
+      const kept = (status.tooBig || []).filter((title) => !titles.has(title));
+      await setSyncStatus(full ? { state: 'full', tooBig: [...kept, ...tooBig] } : { tooBig: [...kept, ...tooBig] });
+    });
+  }, 1500);
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && changes.syncNotes) {
+    const on = !!changes.syncNotes.newValue;
+    inSyncChain(async () => {
+      if (on) {
+        await chrome.storage.local.set({ [SYNC_STATUS]: { state: 'pending', synced: 0, tooBig: [], at: Date.now() } });
+        await syncAll();
+      } else {
+        // Stop syncing; notes stay on every computer.
+        await chrome.storage.local.remove([SYNC_STATUS, TOMBS]);
+      }
+    });
+  }
+  const noteKeys = Object.keys(changes).filter((key) => NOTE_KEY.test(key));
+  if (!noteKeys.length) return;
+  if (area === 'local') {
+    noteKeys.forEach((key) => queueLocalChange(key, changes[key]));
+  } else if (area === 'sync') {
+    inSyncChain(async () => {
+      if (!(await isSyncOn())) return;
+      await syncKeys(noteKeys);
+      await setSyncStatus();
+    });
+  }
+});
+
+// Catch up on anything missed while Chrome was closed.
+chrome.runtime.onStartup.addListener(() => {
+  inSyncChain(async () => {
+    if (await isSyncOn()) await syncAll();
+  });
+});

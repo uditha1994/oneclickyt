@@ -30,6 +30,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Transcript search & export | YTubeTranscript, TubeNotes | **v1.5** |
 | Shortcuts that work from any tab | Video Speed Controller, Enhancer | **v1.5** |
 | One library for all notes | TubeNotes, YT SideNotes | **v1.5** |
+| Named clips / highlights | Enhancer (A–B), Glasp | **v1.6** |
+| Notes on every computer | TubeNotes (account), Notion | **v1.6** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -77,10 +79,20 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
    Markdown file, JSON backup and restore (merges, never overwrites).
 5. **Per-video memory** for picture settings and loop points, restored with an in-player Reset / Clear.
 
+## v1.6 — built now (Clips & sync)
+1. **Clips** — save the A–B loop as a named clip (`C`, or the scissors button in Tools). A clip is a note with an
+   end time, so it shows up in the Notes tab, the library and every export; click its range to play it on loop.
+2. **Passages from the transcript** — `Shift`+click a second line to select several, then save them as one clip
+   (quoted text, exact range) or copy them.
+3. **Library**: All / Bookmarks / Clips filter, ranges on clips.
+4. **Sync notes** across computers on the same Chrome profile (opt-in, `chrome.storage.sync`). Copies are merged,
+   not overwritten: notes combine by id, and deletions travel as small markers that expire after 60 days, so two
+   computers can't erase each other's changes. Videos over Chrome's 8 KB item limit stay local and are listed.
+
 ## Next
-- **Clip list**: save A–B ranges as named clips per video, then export them as a list of links.
-- **Transcript to notes in bulk**: select several lines and add them as one note.
-- **Sync** notes through `chrome.storage.sync` (small libraries) or an export folder.
+- **Clip playlist**: play a video's clips one after another (a highlight reel).
+- **Shareable clip links** using YouTube's `start`/`end` embed parameters.
+- **Notes in the side panel** (`chrome.sidePanel`) so notes stay open next to the video.
 
 ## Later
 - AI summaries, sync notes to Notion/Obsidian, playlist duration calculator.
