@@ -34,6 +34,10 @@
     <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3.5-3.5a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.5 3.5a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12.5" height="12.5" rx="2.5"/><path d="M16 8V5.5A2 2 0 0 0 14 3.5H5.5a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2H8"/></symbol>
     <symbol id="i-keyboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5 4.5 13.5H12l-1 8 8.5-11H12z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></symbol>
   </svg>
 
   <div class="app" data-state="loading">
@@ -64,6 +68,7 @@
         <dt><kbd>M</kbd></dt><dd>Mute / unmute</dd>
         <dt><kbd>A</kbd> <kbd>B</kbd></dt><dd>Set loop start / end</dd>
         <dt><kbd>S</kbd></dt><dd>Copy current frame</dd>
+        <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>Previous / next chapter</dd>
         <dt><kbd>N</kbd></dt><dd>New note</dd>
         <dt><kbd>T</kbd> <kbd>I</kbd></dt><dd>Theater / mini player</dd>
         <dt><kbd>?</kbd></dt><dd>This sheet</dd>
@@ -96,7 +101,7 @@
           <p class="now-sub"><span id="now-author">&nbsp;</span><span class="now-time" id="now-time"></span></p>
         </div>
         <div class="seek" id="seek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-          <span class="seek-track"><span class="seek-loop" id="seek-loop" hidden></span><span class="seek-fill" id="progress-fill"></span></span>
+          <span class="seek-track"><span class="seek-marks" id="seek-marks"></span><span class="seek-loop" id="seek-loop" hidden></span><span class="seek-fill" id="progress-fill"></span></span>
           <span class="seek-tip" id="seek-tip" aria-hidden="true">0:00</span>
         </div>
       </section>
@@ -197,25 +202,35 @@
           </div>
         </section>
 
-        <section class="panel" aria-labelledby="smart-label">
-          <div class="panel-head"><h2 id="smart-label">Smart memory</h2></div>
-          <div class="switch-row">
-            <span title="For videos longer than 5 minutes">Resume where I left off</span>
-            <button type="button" class="switch" role="switch" id="resume-switch" aria-checked="true" aria-label="Resume where I left off"></button>
+        <section class="panel" aria-labelledby="picture-label">
+          <div class="panel-head">
+            <h2 id="picture-label">Picture</h2>
+            <div class="seg" role="group" aria-labelledby="picture-label">
+              <button type="button" class="seg-btn" id="mirror-btn" aria-pressed="false" title="Mirror the video left to right">Mirror</button>
+              <button type="button" class="seg-btn" id="filters-reset" title="Reset brightness, contrast, colour and mirror">Reset</button>
+            </div>
           </div>
-          <div class="switch-row">
-            <span>Remember speed per channel</span>
-            <button type="button" class="switch" role="switch" id="channel-speed-switch" aria-checked="false" aria-label="Remember speed per channel"></button>
-          </div>
-          <div class="panel-head sub"><h2 id="focus-label">Focus mode · hide</h2></div>
-          <div class="chips four" role="group" aria-labelledby="focus-label">
-            <button type="button" class="chip text" data-focus="recs">Suggestions</button>
-            <button type="button" class="chip text" data-focus="comments">Comments</button>
-            <button type="button" class="chip text" data-focus="shorts">Shorts</button>
-            <button type="button" class="chip text" data-focus="endcards">End cards</button>
-          </div>
+          <div class="filter-row"><label for="f-brightness">Brightness</label><input type="range" class="range mini" id="f-brightness" data-filter="brightness" min="0.5" max="1.5" step="0.05" value="1"><output for="f-brightness" data-filter-out="brightness">100%</output></div>
+          <div class="filter-row"><label for="f-contrast">Contrast</label><input type="range" class="range mini" id="f-contrast" data-filter="contrast" min="0.5" max="1.5" step="0.05" value="1"><output for="f-contrast" data-filter-out="contrast">100%</output></div>
+          <div class="filter-row"><label for="f-saturate">Colour</label><input type="range" class="range mini" id="f-saturate" data-filter="saturate" min="0.3" max="2" step="0.05" value="1"><output for="f-saturate" data-filter-out="saturate">100%</output></div>
         </section>
 
+      </div>
+
+      <!-- Chapters -->
+      <div class="view" id="view-chapters" role="tabpanel" aria-labelledby="tab-chapters" hidden>
+        <section class="panel list-panel" aria-labelledby="chapters-label">
+          <div class="panel-head">
+            <h2 id="chapters-label">Chapters</h2>
+            <div class="stepper">
+              <button type="button" class="step-btn" id="chapter-prev" aria-label="Previous chapter" title="Previous chapter (,)"><svg><use href="#i-prev"/></svg></button>
+              <span class="readout" id="chapters-count">0</span>
+              <button type="button" class="step-btn" id="chapter-next" aria-label="Next chapter" title="Next chapter (.)"><svg><use href="#i-next"/></svg></button>
+            </div>
+          </div>
+          <ol class="chapter-list" id="chapter-list" aria-label="Chapters"></ol>
+          <p class="note-empty" id="chapters-empty">This video has no chapters. When it does, you can jump between them and loop one from here.</p>
+        </section>
       </div>
 
       <!-- Timestamped notes -->
@@ -238,13 +253,71 @@
           </div>
         </section>
       </div>
+
+      <!-- Smart automations -->
+      <div class="view" id="view-smart" role="tabpanel" aria-labelledby="tab-smart" hidden>
+        <section class="panel saved" aria-labelledby="saved-label">
+          <div class="panel-head">
+            <h2 id="saved-label">Time saved</h2>
+            <span class="readout" id="saved-today">Today 0m</span>
+          </div>
+          <div class="saved-row">
+            <strong class="saved-total" id="saved-total">0m</strong>
+            <div class="saved-split">
+              <span><b data-saved="speed">0m</b>speed</span>
+              <span><b data-saved="silence">0m</b>silences</span>
+              <span><b data-saved="sponsor">0m</b>sponsors</span>
+              <span><b data-saved="ads">0m</b>ads</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="auto-label">
+          <div class="panel-head"><h2 id="auto-label">Automations</h2></div>
+          <div class="switch-row">
+            <span title="Uses community-submitted segments from SponsorBlock (sponsor.ajay.app). Only a short hash of the video ID is sent.">Skip sponsors &amp; filler</span>
+            <button type="button" class="switch" role="switch" id="sb-switch" aria-checked="false" aria-label="Skip sponsors and filler"></button>
+          </div>
+          <div class="chips five" id="sb-cats" role="group" aria-label="Segments to skip">
+            <button type="button" class="chip text" data-sb="sponsor">Sponsor</button>
+            <button type="button" class="chip text" data-sb="selfpromo">Promo</button>
+            <button type="button" class="chip text" data-sb="intro">Intro</button>
+            <button type="button" class="chip text" data-sb="outro">Outro</button>
+            <button type="button" class="chip text" data-sb="interaction">Reminders</button>
+          </div>
+          <div class="switch-row">
+            <span title="Fast-forwards quiet parts of lectures and talks">Skip silences</span>
+            <button type="button" class="switch" role="switch" id="silence-switch" aria-checked="false" aria-label="Skip silences"></button>
+          </div>
+          <div class="switch-row">
+            <span title="For videos longer than 5 minutes">Resume where I left off</span>
+            <button type="button" class="switch" role="switch" id="resume-switch" aria-checked="true" aria-label="Resume where I left off"></button>
+          </div>
+          <div class="switch-row">
+            <span>Remember speed per channel</span>
+            <button type="button" class="switch" role="switch" id="channel-speed-switch" aria-checked="false" aria-label="Remember speed per channel"></button>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="focus-label">
+          <div class="panel-head"><h2 id="focus-label">Focus mode · hide</h2></div>
+          <div class="chips four" role="group" aria-labelledby="focus-label">
+            <button type="button" class="chip text" data-focus="recs">Suggestions</button>
+            <button type="button" class="chip text" data-focus="comments">Comments</button>
+            <button type="button" class="chip text" data-focus="shorts">Shorts</button>
+            <button type="button" class="chip text" data-focus="endcards">End cards</button>
+          </div>
+        </section>
+      </div>
       </div>
     </main>
 
     <nav class="tabbar" role="tablist" aria-label="Sections">
       <button type="button" class="tab" role="tab" id="tab-controls" data-view="controls" aria-controls="view-controls" aria-selected="true"><svg><use href="#i-sliders"/></svg>Controls</button>
       <button type="button" class="tab" role="tab" id="tab-tools" data-view="tools" aria-controls="view-tools" aria-selected="false"><svg><use href="#i-tools"/></svg>Tools</button>
+      <button type="button" class="tab" role="tab" id="tab-chapters" data-view="chapters" aria-controls="view-chapters" aria-selected="false"><svg><use href="#i-list"/></svg>Chapters</button>
       <button type="button" class="tab" role="tab" id="tab-notes" data-view="notes" aria-controls="view-notes" aria-selected="false"><svg><use href="#i-note"/></svg>Notes<em class="tab-count" id="tab-notes-count" hidden>0</em></button>
+      <button type="button" class="tab" role="tab" id="tab-smart" data-view="smart" aria-controls="view-smart" aria-selected="false"><svg><use href="#i-bolt"/></svg>Smart</button>
     </nav>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>

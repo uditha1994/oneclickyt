@@ -22,9 +22,12 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Remember speed per channel | YouTube SpeedMemory | **v1.3** |
 | Resume long videos where you stopped | (gap: no popular tool does it well) | **v1.3** |
 | Share a link at the current moment | built into many tools | **v1.3** |
-| Skip sponsor / intro / outro segments | SponsorBlock (public API) | Next |
-| Skip silences in lectures | Jump Cutter, Silence Skipper | Next |
-| Transcript search & export | YTubeTranscript, TubeNotes | Later (fragile: caption URLs now need player-generated params) |
+| Skip sponsor / intro / outro segments | SponsorBlock (public API) | **v1.4** |
+| Skip silences in lectures | Jump Cutter, Silence Skipper | **v1.4** |
+| Chapter navigation | YouTube itself (hard to reach in the player) | **v1.4** |
+| Brightness / contrast / mirror | Enhancer for YouTube | **v1.4** |
+| Time-saved stats | SmartPlay | **v1.4** |
+| Transcript search & export | YTubeTranscript, TubeNotes | Next (fragile: caption URLs now need player-generated params) |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -44,15 +47,26 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
    and end-screen cards.
 8. New shortcuts: `A` / `B` set loop points, `N` new note, `S` copy frame.
 
+## v1.4 — built now (Smart skipping)
+1. **Skip sponsors & filler** (opt-in) — SponsorBlock community segments for sponsor,
+   self-promotion, intro, outro and reminders. Uses the hash-prefix endpoint, so only 4 hex
+   characters of the video ID's SHA-256 leave the browser. Needs an optional host permission,
+   requested the first time it's turned on. Every skip has an in-player **Undo**.
+2. **Skip silences** (opt-in) — an analyser on the audio fast-forwards quiet parts (2.5× your
+   speed, never above 4×) and drops back the moment speech returns.
+3. **Chapter navigator** — chapters from YouTube's page data, or from timestamps in the
+   description; jump, step with `,` / `.`, loop a chapter in one click; dividers on the seek bar
+   and the current chapter in the now-playing strip.
+4. **Picture** — brightness, contrast and colour sliders, plus mirror.
+5. **Time saved** — versus watching at 1×, split into speed, silences, sponsors and ads,
+   in total and for today.
+
 ## Next
-- **SponsorBlock segments** (sponsor, intro, outro, self-promo) as an opt-in, using the
-  privacy-preserving hash-prefix endpoint and an optional host permission requested only when
-  the user turns it on.
-- **Silence skipping** for lectures (Web Audio analyser on the existing boost graph).
-- **Chapter navigator** in the popup (jump between chapters, loop a chapter).
-- **Video filters**: brightness/contrast for dark recordings, mirror for dance/fitness.
-- **Time-saved stats**: minutes saved by speed, skipped ads and silences.
+- **Transcript panel**: search the transcript and jump, export with timestamps. Needs to read
+  the caption URL the player itself requests, since bare caption URLs now come back empty.
+- **Global keyboard commands** via `chrome.commands`, so shortcuts work without opening the popup.
+- **Notes library**: all notes across videos in one searchable page, export everything at once.
+- **Per-video playback memory** for filters and loop points.
 
 ## Later
-- Transcript search & export, AI summaries, sync notes to Notion/Obsidian, global keyboard
-  commands via `chrome.commands`, playlist duration calculator.
+- AI summaries, sync notes to Notion/Obsidian, playlist duration calculator.

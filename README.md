@@ -5,7 +5,7 @@ A browser extension to **control YouTube video quality, speed, and more with one
 ---
 
 ## ✨ Features
-The popup has three tabs. The now-playing strip and seek bar stay on top of all of them.
+The popup has five tabs. The now-playing strip and seek bar (with chapter dividers and skip segments) stay on top of all of them.
 
 ### 🎛 Controls
 - **Now playing**: title, channel and a smooth seek bar (click, drag or hover to preview the time)
@@ -17,13 +17,26 @@ The popup has three tabs. The now-playing strip and seek bar stay on top of all 
 ### 🧰 Tools (for professionals)
 - **Loop**: Off / A–B / whole video. Set A and B at the current moment; the loop region is drawn on the seek bar
 - **Capture & share**: copy the current frame straight into slides or docs, save it as PNG, or copy a link that starts at this exact moment
-- **Smart memory**: resume long videos where you left off (with a "Start over" button in the player), and remember your speed per channel
-- **Focus mode**: hide suggestions, comments, Shorts and end-screen cards
+- **Picture**: brightness, contrast and colour for dark or washed-out recordings, plus mirror
+
+### 📑 Chapters
+- Every chapter in one list, with the current one highlighted; click to jump, or loop a chapter in one click
+- Step through chapters with `,` and `.`; the current chapter shows in the now-playing strip
+- Chapters come from YouTube itself, or from timestamps in the description
 
 ### 📝 Notes
 - Each note is pinned to the moment you **start typing**, and the video can pause while you type
 - Click a note's time to jump back; notes are saved per video on your device
 - Export as **Markdown** (copy or download .md) with clickable `youtu.be/…?t=` links, ready for Notion, Obsidian or Docs
+
+### ⚡ Smart
+- **Time saved**: how much time speed, silence skipping, sponsor skipping and ad skipping saved you, in total and today
+- **Skip sponsors & filler** (opt-in): sponsor, promo, intro, outro and reminder segments from the
+  [SponsorBlock](https://sponsor.ajay.app) community, with an **Undo** in the player. Only a short hash of the
+  video ID is sent, and Chrome asks for permission the first time you turn it on
+- **Skip silences** (opt-in): fast-forwards quiet parts of lectures and talks
+- **Smart memory**: resume long videos where you left off (with a "Start over" button in the player), and remember your speed per channel
+- **Focus mode**: hide suggestions, comments, Shorts and end-screen cards
 
 Works on regular videos and **Shorts**, with a light / dark / system theme.
 See [ROADMAP.md](ROADMAP.md) for the research behind these features and what's next.
@@ -39,6 +52,7 @@ Press `?` in the popup to see them all.
 | `M` | Mute / unmute |
 | `A` / `B` | Set loop start / end |
 | `S` | Copy the current frame |
+| `,` / `.` | Previous / next chapter |
 | `N` | New note |
 | `T` / `I` | Theater mode / mini player |
 
