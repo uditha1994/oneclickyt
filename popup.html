@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OneClickYT</title>
+  <link rel="stylesheet" href="styles/tokens.css">
   <link rel="stylesheet" href="styles/popup.css">
   <link rel="stylesheet" href="styles/animations.css">
 </head>
@@ -38,6 +39,12 @@
     <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5 4.5 13.5H12l-1 8 8.5-11H12z"/></symbol>
     <symbol id="i-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></symbol>
     <symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3"/></symbol>
+    <symbol id="i-quote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h10l4 4v13H5z"/><path d="M12 10.5v6M9 13.5h6"/></symbol>
+    <symbol id="i-books" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="M16.6 5.2l3.6-.9 3 15.6-3.6.9z"/></symbol>
   </svg>
 
   <div class="app" data-state="loading">
@@ -70,9 +77,13 @@
         <dt><kbd>S</kbd></dt><dd>Copy current frame</dd>
         <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>Previous / next chapter</dd>
         <dt><kbd>N</kbd></dt><dd>New note</dd>
+        <dt><kbd>/</kbd></dt><dd>Search the transcript</dd>
         <dt><kbd>T</kbd> <kbd>I</kbd></dt><dd>Theater / mini player</dd>
         <dt><kbd>?</kbd></dt><dd>This sheet</dd>
       </dl>
+      <h2 class="keys-sub">Anywhere in Chrome <button type="button" class="link-btn" id="shortcuts-edit">Change</button></h2>
+      <dl class="keys-grid" id="global-keys"></dl>
+      <p class="keys-hint" id="global-keys-hint">These work even while you’re in another tab.</p>
       <p class="keys-foot"><span id="version-text">OneClickYT</span>
         <a href="https://github.com/uditha1994/oneclickyt" target="_blank" rel="noopener" class="footer-link" id="source-link"><svg><use href="#i-github"/></svg> Source</a></p>
     </div>
@@ -217,19 +228,50 @@
 
       </div>
 
-      <!-- Chapters -->
+      <!-- Contents: chapters + transcript -->
       <div class="view" id="view-chapters" role="tabpanel" aria-labelledby="tab-chapters" hidden>
-        <section class="panel list-panel" aria-labelledby="chapters-label">
+        <section class="panel list-panel" aria-label="Chapters and transcript">
           <div class="panel-head">
-            <h2 id="chapters-label">Chapters</h2>
-            <div class="stepper">
+            <div class="seg" role="group" aria-label="Show">
+              <button type="button" class="seg-btn" data-contents="chapters" aria-pressed="true">Chapters</button>
+              <button type="button" class="seg-btn" data-contents="transcript" aria-pressed="false">Transcript</button>
+            </div>
+            <div class="stepper" id="chapter-stepper">
               <button type="button" class="step-btn" id="chapter-prev" aria-label="Previous chapter" title="Previous chapter (,)"><svg><use href="#i-prev"/></svg></button>
               <span class="readout" id="chapters-count">0</span>
               <button type="button" class="step-btn" id="chapter-next" aria-label="Next chapter" title="Next chapter (.)"><svg><use href="#i-next"/></svg></button>
             </div>
+            <select class="mini-select" id="transcript-lang" aria-label="Transcript language" hidden></select>
           </div>
-          <ol class="chapter-list" id="chapter-list" aria-label="Chapters"></ol>
-          <p class="note-empty" id="chapters-empty">This video has no chapters. When it does, you can jump between them and loop one from here.</p>
+
+          <div class="contents-pane" id="pane-chapters">
+            <ol class="chapter-list" id="chapter-list" aria-label="Chapters"></ol>
+            <p class="note-empty" id="chapters-empty">This video has no chapters. When it does, you can jump between them and loop one from here.</p>
+          </div>
+
+          <div class="contents-pane" id="pane-transcript" hidden>
+            <div class="search-box">
+              <svg><use href="#i-search"/></svg>
+              <input type="search" id="transcript-search" placeholder="Search the transcript  /" aria-label="Search the transcript" autocomplete="off" spellcheck="false">
+              <span class="hits" id="transcript-hits" aria-live="polite"></span>
+              <button type="button" class="step-btn" id="hit-prev" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled><svg><use href="#i-up"/></svg></button>
+              <button type="button" class="step-btn" id="hit-next" aria-label="Next match" title="Next match (Enter)" disabled><svg><use href="#i-down"/></svg></button>
+            </div>
+            <div class="transcript-wrap">
+              <ol class="transcript-list" id="transcript-list" aria-label="Transcript"></ol>
+              <div class="transcript-state" id="transcript-state">
+                <div class="skeleton" id="transcript-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+                <p id="transcript-state-text">Loading the transcript…</p>
+                <button type="button" class="tool-btn" id="transcript-retry" hidden>Try again</button>
+              </div>
+              <button type="button" class="now-pill" id="transcript-now" hidden><svg><use href="#i-target"/></svg>Back to now</button>
+            </div>
+            <div class="transcript-foot">
+              <label class="check"><input type="checkbox" id="transcript-stamps" checked> Timestamps</label>
+              <button type="button" class="tool-btn" id="transcript-copy" disabled><svg><use href="#i-copy"/></svg>Copy</button>
+              <button type="button" class="tool-btn" id="transcript-download" disabled><svg><use href="#i-download"/></svg>Save .md</button>
+            </div>
+          </div>
         </section>
       </div>
 
@@ -238,7 +280,10 @@
         <section class="panel notes-panel" aria-labelledby="notes-label">
           <div class="panel-head">
             <h2 id="notes-label">Notes</h2>
-            <span class="readout" id="notes-count">0</span>
+            <div class="head-actions">
+              <span class="readout" id="notes-count">0</span>
+              <button type="button" class="step-btn wide" id="open-library" title="All your notes, across every video"><svg><use href="#i-books"/></svg>Library</button>
+            </div>
           </div>
           <div class="note-compose">
             <button type="button" class="note-stamp" id="note-stamp" title="This note will be pinned here">0:00</button>
@@ -289,13 +334,11 @@
             <span title="Fast-forwards quiet parts of lectures and talks">Skip silences</span>
             <button type="button" class="switch" role="switch" id="silence-switch" aria-checked="false" aria-label="Skip silences"></button>
           </div>
-          <div class="switch-row">
-            <span title="For videos longer than 5 minutes">Resume where I left off</span>
-            <button type="button" class="switch" role="switch" id="resume-switch" aria-checked="true" aria-label="Resume where I left off"></button>
-          </div>
-          <div class="switch-row">
-            <span>Remember speed per channel</span>
-            <button type="button" class="switch" role="switch" id="channel-speed-switch" aria-checked="false" aria-label="Remember speed per channel"></button>
+          <div class="panel-head sub"><h2 id="memory-label">Remember</h2></div>
+          <div class="chips three" role="group" aria-labelledby="memory-label">
+            <button type="button" class="chip text" id="resume-switch" aria-pressed="true" title="Resume videos longer than 5 minutes where you stopped">Where I stopped</button>
+            <button type="button" class="chip text" id="channel-speed-switch" aria-pressed="false" title="Use the speed you last chose for each channel">Speed / channel</button>
+            <button type="button" class="chip text" id="memory-switch" aria-pressed="true" title="Brightness, contrast, colour, mirror and loop points come back when you reopen the same video">Picture &amp; loop</button>
           </div>
         </section>
 
@@ -315,7 +358,7 @@
     <nav class="tabbar" role="tablist" aria-label="Sections">
       <button type="button" class="tab" role="tab" id="tab-controls" data-view="controls" aria-controls="view-controls" aria-selected="true"><svg><use href="#i-sliders"/></svg>Controls</button>
       <button type="button" class="tab" role="tab" id="tab-tools" data-view="tools" aria-controls="view-tools" aria-selected="false"><svg><use href="#i-tools"/></svg>Tools</button>
-      <button type="button" class="tab" role="tab" id="tab-chapters" data-view="chapters" aria-controls="view-chapters" aria-selected="false"><svg><use href="#i-list"/></svg>Chapters</button>
+      <button type="button" class="tab" role="tab" id="tab-chapters" data-view="chapters" aria-controls="view-chapters" aria-selected="false"><svg><use href="#i-list"/></svg>Contents<i class="new-dot" id="contents-new" title="New: transcript" hidden></i></button>
       <button type="button" class="tab" role="tab" id="tab-notes" data-view="notes" aria-controls="view-notes" aria-selected="false"><svg><use href="#i-note"/></svg>Notes<em class="tab-count" id="tab-notes-count" hidden>0</em></button>
       <button type="button" class="tab" role="tab" id="tab-smart" data-view="smart" aria-controls="view-smart" aria-selected="false"><svg><use href="#i-bolt"/></svg>Smart</button>
     </nav>
