@@ -25,7 +25,25 @@ const el = {
   restoreFile: $('#restore-file'),
   toast: $('#toast'),
   toastText: $('#toast-text'),
-  toastAction: $('#toast-action')
+  toastAction: $('#toast-action'),
+  reviewOpen: $('#review-open'),
+  reviewCount: $('#review-count'),
+  review: $('#review'),
+  reviewClose: $('#review-close'),
+  reviewProgress: $('#review-progress'),
+  reviewBar: $('#review-bar'),
+  reviewCard: $('#review-card'),
+  reviewVideo: $('#review-video'),
+  reviewThumb: $('#review-thumb'),
+  reviewVideoTitle: $('#review-video-title'),
+  reviewVideoChannel: $('#review-video-channel'),
+  reviewTime: $('#review-time'),
+  reviewText: $('#review-text'),
+  reviewNext: $('#review-next'),
+  reviewActions: $('#review-actions'),
+  reviewDone: $('#review-done'),
+  reviewDoneText: $('#review-done-text'),
+  grades: [...document.querySelectorAll('[data-grade]')]
 };
 
 const NOTE_KEY = /^notes:([\w-]{6,20})$/;
@@ -38,6 +56,7 @@ const store = globalThis.chrome?.storage?.local ? createExtensionStore() : creat
 function createExtensionStore() {
   return {
     getAll: () => chrome.storage.local.get(null),
+    setRaw: (values) => chrome.storage.local.set(values),
     set: (values) => chrome.storage.local.set(values),
     remove: (keys) => chrome.storage.local.remove(keys),
     onChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
@@ -63,7 +82,7 @@ function createPreviewStore() {
   const data = {
     'notes:prev1ew': {
       title: 'Designing calm interfaces — a deep dive into motion, rhythm and restraint', author: 'Studio Notes',
-      updatedAt: Date.now() - 3600000,
+      updatedAt: Date.now() - 3 * day,
       items: [
         { id: 'a1', t: 74, text: 'Rhythm: use a 4px baseline and stick to it' },
         { id: 'a2', t: 251, text: 'Motion should explain state changes, never decorate' },
@@ -97,6 +116,7 @@ function createPreviewStore() {
   const notify = () => listeners.forEach((listener) => listener());
   return {
     getAll: async () => structuredClone(data),
+    setRaw: async (values) => { Object.assign(data, structuredClone(values)); },
     set: async (values) => { Object.assign(data, structuredClone(values)); notify(); },
     remove: async (keys) => { [].concat(keys).forEach((key) => delete data[key]); notify(); },
     onChange: (listener) => listeners.push(listener),
@@ -104,7 +124,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.10.0'
+    version: '1.11.0'
   };
 }
 
@@ -564,6 +584,70 @@ async function restore(file) {
 }
 
 // ---------------------------------------------------------------------------
+// Spaced review: one note at a time; Again / Got it / Done with it
+// ---------------------------------------------------------------------------
+const reviewSession = { items: [], index: 0, done: 0, state: {}, log: null };
+
+async function refreshReviewButton() {
+  const all = await store.getAll();
+  const { items } = OneClickReview.dueItems(all);
+  el.reviewOpen.hidden = items.length === 0 && !el.review.open;
+  el.reviewCount.textContent = String(items.length);
+  el.reviewOpen.title = `${items.length} note${items.length === 1 ? '' : 's'} to review today`;
+}
+
+async function openReview() {
+  const all = await store.getAll();
+  const due = OneClickReview.dueItems(all);
+  Object.assign(reviewSession, { items: due.items, index: 0, done: 0, state: all.reviewState || {}, log: all.reviewLog || {} });
+  if (!el.review.open) el.review.showModal();
+  showReviewCard();
+}
+
+function showReviewCard() {
+  const { items, index } = reviewSession;
+  const item = items[index];
+  const total = items.length;
+  el.reviewProgress.textContent = total ? `${Math.min(index + 1, total)} / ${total}` : '';
+  el.reviewBar.style.width = `${total ? (index / total) * 100 : 100}%`;
+  el.reviewCard.hidden = !item;
+  el.reviewActions.hidden = !item;
+  el.reviewDone.hidden = !!item;
+  if (!item) {
+    el.reviewDoneText.textContent = reviewSession.done
+      ? `You reviewed ${plural(reviewSession.done, 'note')}. The next ones come back over the coming days.`
+      : 'Nothing to review right now. Notes come back a day after you write them, then less and less often.';
+    refreshReviewButton();
+    return;
+  }
+  const { videoId, video: record, note } = item;
+  el.reviewVideo.href = watchUrl(videoId);
+  el.reviewThumb.src = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
+  el.reviewVideoTitle.textContent = record.title || 'Untitled video';
+  el.reviewVideoChannel.textContent = record.author || '';
+  el.reviewTime.href = watchUrl(videoId, note.t);
+  el.reviewTime.replaceChildren(...(note.end ? [icon('loop')] : note.bookmark ? [icon('star')] : []), timeLabel(note));
+  el.reviewText.textContent = note.text;
+  const days = OneClickReview.nextInterval(reviewSession.state[item.key]);
+  el.reviewNext.textContent = `in ${plural(days, 'day')}`;
+  el.grades.find((b) => b.dataset.grade === 'good')?.focus();
+}
+
+async function gradeReview(gradeName) {
+  const item = reviewSession.items[reviewSession.index];
+  if (!item) return;
+  reviewSession.state[item.key] = OneClickReview.grade(reviewSession.state[item.key], gradeName);
+  const day = today();
+  const log = reviewSession.log?.day === day ? reviewSession.log : { day, count: 0 };
+  log.count += 1;
+  reviewSession.log = log;
+  reviewSession.done += 1;
+  reviewSession.index += 1;
+  await store.setRaw({ reviewState: reviewSession.state, reviewLog: log });
+  showReviewCard();
+}
+
+// ---------------------------------------------------------------------------
 // Sync across computers (chrome.storage.sync, done by the service worker)
 // ---------------------------------------------------------------------------
 const SYNC_LABELS = {
@@ -629,6 +713,21 @@ async function toggleSync() {
     render();
   }));
   el.sync.addEventListener('click', toggleSync);
+  el.reviewOpen.addEventListener('click', openReview);
+  el.reviewClose.addEventListener('click', () => el.review.close());
+  el.review.addEventListener('close', () => {
+    if (location.hash === '#review') history.replaceState(null, '', location.pathname);
+    refreshReviewButton();
+  });
+  el.grades.forEach((btn) => btn.addEventListener('click', () => gradeReview(btn.dataset.grade)));
+  el.review.addEventListener('keydown', (event) => {
+    const grade = { 1: 'again', 2: 'good', 3: 'retire' }[event.key];
+    if (grade && !el.reviewActions.hidden) {
+      event.preventDefault();
+      gradeReview(grade);
+    }
+  });
+  refreshReviewButton().then(() => { if (location.hash === '#review') openReview(); });
   store.onSyncChange(renderSync);
   renderSync();
   el.exportMd.addEventListener('click', exportMarkdown);

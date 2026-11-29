@@ -28,6 +28,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Transcript**: the full transcript with chapter headings, following along as the video plays. Click any line to jump there
 - **Search** (`/`): matches are highlighted in the text *and* marked on the seek bar, so you see where a word is said
   across the whole video; `Enter` steps through them
+- **Reading mode** (`R`): the transcript as calm paragraphs with chapter headings, following the video. Select any words
+  and press **Save quote** to keep them as a note with their exact time range
 - **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
   `Shift`+click a second line to select a whole passage, then save it as one clip or copy it
 - **Export**: copy the transcript, or save it as Markdown with clickable timestamps; any caption language the video has
@@ -42,6 +44,9 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Export a whole video as one page**: notes, clips (with play-only-this-clip links), chapters and the transcript in a
   single Markdown file. The Obsidian format adds properties and a collapsible transcript; the plain format is ready for
   Notion. The library can save any video as a page too
+- **Spaced review**: your notes and clips come back like flashcards — a day after you write them, then 3, 7, 16 and
+  35 days later. Review up to 20 a day in the library (keys `1` Again, `2` Got it, `3` Done with it); the popup's
+  Library button shows how many are due
 - **Notes library**: every note from every video on one page. Search across all of them, edit in place, filter to
   bookmarks or clips, export everything as one Markdown file, and back up / restore your notes as JSON
 - **Sync** (opt-in, from the library): notes follow you to other computers signed in to the same Chrome profile.
@@ -90,7 +95,9 @@ Open OneClickYT in Chrome's side panel (button at the top of the popup). It stay
 tab you switch to, and gives the transcript and notes the full height of the window.
 
 ### ⌨️ Popup shortcuts
-Press `?` in the popup to see them all.
+Press `?` in the popup to see them all, or **`Ctrl`/`⌘`+`K` for the command palette**: type what you want
+("speed 1.5", "loop", "export", a chapter's name…) and press Enter. Everything in OneClickYT is reachable from the
+keyboard this way, in the popup and in the side panel.
 
 | Key | Action |
 |-----|--------|
@@ -103,7 +110,9 @@ Press `?` in the popup to see them all.
 | `S` | Copy the current frame |
 | `,` / `.` | Previous / next chapter |
 | `N` | New note |
+| `Ctrl`/`⌘`+`K` | Command palette |
 | `/` | Search the transcript |
+| `R` | Reading mode |
 | `Shift`+click | Select transcript lines |
 | `T` / `I` | Theater mode / mini player |
 
@@ -154,6 +163,7 @@ scripts/content.js     Isolated content script: message router, volume boost, sk
 scripts/page-bridge.js MAIN-world script that talks to YouTube's player API (chapters, transcripts)
 scripts/background.js  Service worker: menus, SponsorBlock lookups, global shortcuts, notes sync
 scripts/schedule.js    Focus schedule logic, shared by the content script and the popup
+scripts/review.js      Spaced review schedule, shared by the library and the popup
 ```
 
 ### Previewing the popup UI

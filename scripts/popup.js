@@ -124,6 +124,16 @@ const el = {
   goalSelect: $('#goal-select'),
   goalActions: $$('[data-goal-action]'),
   reportTrend: $('#report-trend'),
+  readToggle: $('#read-toggle'),
+  readHint: $('#read-hint'),
+  transcriptRead: $('#transcript-read'),
+  readSave: $('#read-save'),
+  transcriptWrap: $('.transcript-wrap'),
+  searchBox: $('.transcript-tools .search-box'),
+  palette: $('#palette'),
+  paletteInput: $('#palette-input'),
+  paletteList: $('#palette-list'),
+  reviewCount: $('#review-count'),
   reportChannels: $('#report-channels'),
   reportTopics: $('#report-topics'),
   exportSheet: $('#export-sheet'),
@@ -290,10 +300,11 @@ function createExtensionApi() {
       chrome.tabs.create({ url: 'https://www.youtube.com/' });
       closePopup();
     },
-    openLibrary: () => {
-      chrome.tabs.create({ url: chrome.runtime.getURL('library.html') });
+    openLibrary: (hash = '') => {
+      chrome.tabs.create({ url: chrome.runtime.getURL(`library.html${hash}`) });
       closePopup();
     },
+    getAllLocal: () => chrome.storage.local.get(null),
     openShortcuts: () => {
       chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
       closePopup();
@@ -349,7 +360,7 @@ function createPreviewApi() {
       today: { speed: 610, silence: 185, sponsor: 64, ads: 30 }
     },
     'notes:prev1ew': {
-      title: 'Designing calm interfaces', author: 'Studio Notes',
+      title: 'Designing calm interfaces', author: 'Studio Notes', updatedAt: Date.now() - 3 * 86400000,
       items: [
         { id: 'n1', t: 74, text: 'Rhythm: use a 4px baseline and stick to it' },
         { id: 'n2', t: 251, text: 'Motion should explain state changes, never decorate' },
@@ -486,7 +497,8 @@ function createPreviewApi() {
     requestSponsorPermission: async () => true,
     setLocal: async (key, value) => { local[key] = value; },
     openYouTube: () => window.open('https://www.youtube.com/', '_blank'),
-    openLibrary: () => window.open('library.html', '_blank'),
+    openLibrary: (hash = '') => window.open(`library.html${hash}`, '_blank'),
+    getAllLocal: async () => ({ ...local }),
     openShortcuts: () => toast('Opens chrome://extensions/shortcuts'),
     openSidePanel: () => window.open('popup.html?panel', '_blank', 'width=380,height=900'),
     isConnected: () => mode !== 'idle',
@@ -503,7 +515,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.10.0'
+    version: '1.11.0'
   };
 }
 
@@ -1081,6 +1093,7 @@ function renderTranscript() {
   transcript.index = -1;
   transcript.selection = null;
   renderSelection();
+  if (reading.on) renderReading();
   renderTranscriptProgress(nowTime());
   requestAnimationFrame(() => scrollToLine(transcript.index, 'auto'));
 }
@@ -1103,6 +1116,10 @@ function lineIndexAt(time) {
 }
 
 function scrollToLine(index, behavior = 'smooth') {
+  if (reading.on) {
+    scrollReadingTo(index, behavior);
+    return;
+  }
   const row = transcript.rows[index];
   if (!row || el.paneTranscript.hidden) return;
   const list = el.transcriptList;
@@ -1116,6 +1133,10 @@ function renderTranscriptProgress(time) {
   if (index === transcript.index) return;
   transcript.rows[transcript.index]?.classList.remove('current');
   transcript.rows[index]?.classList.add('current');
+  if (reading.on) {
+    reading.spans[transcript.index]?.classList.remove('now');
+    reading.spans[index]?.classList.add('now');
+  }
   transcript.index = index;
   if (transcript.follow) scrollToLine(index);
 }
@@ -1178,6 +1199,139 @@ function renderHits() {
   setText(el.transcriptHits, !query ? '' : hits.length ? `${hit + 1}/${hits.length}` : '0');
   el.transcriptHits.classList.toggle('none', !!query && !hits.length);
   el.hitPrev.disabled = el.hitNext.disabled = hits.length < 2;
+}
+
+// ---- Reading mode: the transcript as paragraphs; select words to save a quote -------------
+const reading = { on: false, spans: [] };
+
+function renderReading() {
+  const fragment = document.createDocumentFragment();
+  reading.spans = [];
+  let c = 0;
+  let paragraph = null;
+  let count = 0;
+  const startParagraph = (line) => {
+    paragraph = document.createElement('p');
+    const time = document.createElement('button');
+    time.type = 'button';
+    time.className = 'read-time';
+    time.dataset.t = String(line.start);
+    time.textContent = formatTime(line.start);
+    time.setAttribute('aria-label', `Play from ${formatTime(line.start)}`);
+    paragraph.append(time);
+    fragment.append(paragraph);
+    count = 0;
+  };
+  transcript.lines.forEach((line, i) => {
+    let newChapter = false;
+    while (c < chapters.list.length && chapters.list[c].start <= line.start + 0.25) {
+      const heading = document.createElement('h4');
+      heading.textContent = chapters.list[c].title || `Chapter ${c + 1}`;
+      fragment.append(heading);
+      c += 1;
+      newChapter = true;
+    }
+    // A new paragraph at chapters, or after a sentence once a paragraph has 6+ lines.
+    const previous = transcript.lines[i - 1]?.text || '';
+    if (!paragraph || newChapter || (count >= 6 && /[.?!…]["')\]]?$/.test(previous)) || count >= 10) startParagraph(line);
+    const span = document.createElement('span');
+    span.dataset.i = String(i);
+    span.textContent = `${line.text} `;
+    paragraph.append(span);
+    reading.spans[i] = span;
+    count += 1;
+  });
+  el.transcriptRead.replaceChildren(fragment);
+  reading.spans[transcript.index]?.classList.add('now');
+  requestAnimationFrame(() => scrollReadingTo(transcript.index, 'auto'));
+}
+
+function scrollReadingTo(index, behavior = 'smooth') {
+  const span = reading.spans[index];
+  if (!span || el.paneTranscript.hidden) return;
+  const article = el.transcriptRead;
+  const top = span.offsetTop - article.offsetTop - article.clientHeight * 0.3;
+  article.scrollTo({ top: Math.max(0, top), behavior });
+}
+
+function setReading(on) {
+  reading.on = !!on;
+  setPressed(el.readToggle, reading.on);
+  el.transcriptList.hidden = reading.on;
+  el.transcriptRead.hidden = !reading.on;
+  el.searchBox.hidden = reading.on;
+  el.readHint.hidden = !reading.on;
+  el.readSave.hidden = true;
+  clearSelection();
+  if (reading.on && transcript.status === 'ready') renderReading();
+  if (!reading.on) requestAnimationFrame(() => scrollToLine(transcript.index, 'auto'));
+  try { localStorage.setItem('oneclickyt-reading', reading.on ? '1' : ''); } catch { /* storage blocked */ }
+}
+
+// The selected words, and the transcript lines they span.
+function readingSelection() {
+  const selection = getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!el.transcriptRead.contains(range.commonAncestorContainer)) return null;
+  const spans = reading.spans.filter((span) => span && range.intersectsNode(span));
+  if (!spans.length) return null;
+  const text = selection.toString().replace(/\s+/g, ' ').trim();
+  if (text.length < 3) return null;
+  return { from: Number(spans[0].dataset.i), to: Number(spans.at(-1).dataset.i), text, rect: range.getBoundingClientRect() };
+}
+
+function placeReadSave() {
+  const picked = reading.on ? readingSelection() : null;
+  if (!picked) {
+    el.readSave.hidden = true;
+    return;
+  }
+  const box = el.transcriptWrap.getBoundingClientRect();
+  const left = Math.min(box.width - 60, Math.max(60, picked.rect.left + picked.rect.width / 2 - box.left));
+  const top = Math.max(30, picked.rect.top - box.top - 6);
+  el.readSave.style.left = `${left}px`;
+  el.readSave.style.top = `${top}px`;
+  el.readSave.hidden = false;
+}
+
+function saveReadQuote() {
+  const picked = readingSelection();
+  if (!picked) return;
+  const start = transcript.lines[picked.from].start;
+  const end = Math.ceil(lineEnd(picked.to));
+  addNote(start, `“${picked.text.slice(0, 1000)}”`, { end });
+  getSelection().removeAllRanges();
+  el.readSave.hidden = true;
+  toast(`Quote saved · ${formatRange(start, end)}`);
+}
+
+function bindReading() {
+  el.readToggle.addEventListener('click', () => setReading(!reading.on));
+  el.transcriptRead.addEventListener('click', (event) => {
+    const time = event.target instanceof Element ? event.target.closest('.read-time') : null;
+    if (!time) return;
+    seekTo(Number(time.dataset.t));
+    transcript.follow = true;
+    el.transcriptNow.hidden = true;
+  });
+  // Scrolling or starting a selection yourself stops following playback, so the text holds still.
+  ['wheel', 'touchmove'].forEach((type) => el.transcriptRead.addEventListener(type, () => {
+    pauseFollow();
+    el.readSave.hidden = true;
+  }, { passive: true }));
+  el.transcriptRead.addEventListener('pointerdown', (event) => {
+    if (!(event.target instanceof Element && event.target.closest('.read-time'))) pauseFollow();
+  });
+  document.addEventListener('selectionchange', () => {
+    if (reading.on) requestAnimationFrame(placeReadSave);
+  });
+  // Keep the selection while pressing the button.
+  el.readSave.addEventListener('mousedown', (event) => event.preventDefault());
+  el.readSave.addEventListener('click', saveReadQuote);
+  let saved = '';
+  try { saved = localStorage.getItem('oneclickyt-reading') || ''; } catch { /* storage blocked */ }
+  if (saved) setReading(true);
 }
 
 // ---- Selecting a passage: Shift+click a second line ----------------------------
@@ -2651,7 +2805,7 @@ function bindNotes() {
 
   el.notesCopy.addEventListener('click', () => copyText(notesMarkdown(), 'Notes copied as Markdown'));
   bindExport();
-  el.openLibrary.addEventListener('click', () => api.openLibrary());
+  el.openLibrary.addEventListener('click', () => api.openLibrary(review.count ? '#review' : ''));
   el.clipsPlay.addEventListener('click', toggleReel);
 
   // Bookmarks from the global shortcut, or edits in the library, show up live.
@@ -2694,6 +2848,202 @@ async function renderGlobalKeys() {
   setText(el.globalKeysHint, unset
     ? `These work even in another tab. ${unset} more (speed, chapters, forward) can be set under Change.`
     : 'These work even while you’re in another tab.');
+}
+
+// ---------------------------------------------------------------------------
+// Command palette (Ctrl/⌘+K): every action by name, keyboard only
+// ---------------------------------------------------------------------------
+let appSettings = null;
+const palette = { items: [], selected: 0 };
+
+function paletteCommands() {
+  const live = el.app.dataset.state !== 'idle';
+  const list = [];
+  const add = (group, label, run, { hint = '', keywords = '', needsVideo = true } = {}) => {
+    if (!needsVideo || live) list.push({ group, label, run, hint, keywords });
+  };
+  add('Play', 'Play / pause', togglePlay, { hint: 'K' });
+  add('Play', 'Back 10 seconds', () => seekBy(-10), { hint: 'J', keywords: 'rewind' });
+  add('Play', 'Forward 10 seconds', () => seekBy(10), { hint: 'L', keywords: 'skip' });
+  for (const speed of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) add('Speed', `Speed ${speed}×`, () => setSpeed(speed), { keywords: `rate ${speed}` });
+  el.rungs.filter((rung) => !rung.disabled).forEach((rung) =>
+    add('Quality', `Quality ${QUALITY_LABELS[rung.dataset.quality]}`, () => rung.click(), { keywords: 'resolution hd' }));
+  add('Volume', 'Mute / unmute', toggleMute, { hint: 'M', keywords: 'sound' });
+  add('Volume', 'Volume 100%', () => setVolume(100), { keywords: 'sound reset' });
+  add('Volume', 'Boost volume to 150%', () => setVolume(150), { keywords: 'louder' });
+  add('Volume', 'Boost volume to 200%', () => setVolume(200), { keywords: 'louder max' });
+  add('View', 'Mini player', togglePip, { hint: 'I', keywords: 'picture in picture pip' });
+  add('View', 'Theater mode', toggleTheater, { hint: 'T' });
+  add('View', 'Open in side panel', () => el.panelBtn.click(), { needsVideo: false, keywords: 'sidebar' });
+  add('Loop', 'Set loop start (A)', () => setLoopPoint('a'), { hint: 'A' });
+  add('Loop', 'Set loop end (B)', () => setLoopPoint('b'), { hint: 'B' });
+  add('Loop', 'Loop A–B', () => setLoopMode('ab'));
+  add('Loop', 'Repeat the whole video', () => setLoopMode('all'));
+  add('Loop', 'Loop off', () => setLoopMode('off'));
+  add('Loop', 'Save A–B as a clip', startClipDraft, { hint: 'C' });
+  add('Capture', 'Copy the current frame', copyFrame, { hint: 'S', keywords: 'screenshot image' });
+  add('Capture', 'Save the frame as PNG', saveFrame, { keywords: 'screenshot download' });
+  add('Capture', 'Copy a link at this moment', () => el.linkCopy.click(), { keywords: 'share url timestamp' });
+  add('Chapters', 'Next chapter', () => jumpChapter(1), { hint: '.' });
+  add('Chapters', 'Previous chapter', () => jumpChapter(-1), { hint: ',' });
+  chapters.list.forEach((chapter, i) => add('Chapter', `${formatTime(chapter.start)}  ${chapter.title || `Chapter ${i + 1}`}`,
+    () => seekTo(chapter.start), { keywords: 'go to jump' }));
+  add('Transcript', 'Search the transcript', () => { showView('chapters'); setContentsMode('transcript', { focusSearch: true }); setReading(false); }, { hint: '/' });
+  add('Transcript', 'Reading mode', () => { showView('chapters'); setContentsMode('transcript'); setReading(true); }, { hint: 'R', keywords: 'article read' });
+  add('Notes', 'New note', () => { showView('notes'); el.noteInput.focus(); }, { hint: 'N' });
+  add('Notes', 'Export this video as a page', () => { showView('notes'); el.exportSheet.showPopover(); }, { keywords: 'markdown obsidian notion download' });
+  add('Notes', 'Open the notes library', () => api.openLibrary(), { needsVideo: false });
+  add('Notes', `Review notes${review.count ? ` (${review.count} due)` : ''}`, () => api.openLibrary('#review'), { needsVideo: false, keywords: 'spaced flashcards' });
+  add('Smart', `${appSettings?.sponsorBlock ? 'Stop' : 'Start'} skipping sponsors`, () => el.sbSwitch.click(), { keywords: 'sponsorblock' });
+  add('Smart', `${appSettings?.silenceSkip ? 'Stop' : 'Start'} skipping silences`, () => el.silenceSwitch.click());
+  add('Smart', `${appSettings?.skipAds ? 'Stop' : 'Start'} skipping ads`, () => el.skipAdsBtn.click());
+  add('Smart', `Auto HD ${appSettings?.autoHD ? 'off' : 'on'}`, () => el.autoHDBtn.click());
+  add('Smart', 'Hide or highlight…', () => el.blockSheet.showPopover(), { needsVideo: false, keywords: 'block filter channel word' });
+  add('Smart', 'Focus schedule…', () => { showView('smart'); el.scheduleSheet.showPopover(); }, { keywords: 'work hours' });
+  add('Smart', 'Watch time and weekly report…', () => { showView('smart'); el.goalSheet.showPopover(); }, { keywords: 'goal stats' });
+  add('Picture', 'Mirror the video', () => el.mirrorBtn.click(), { keywords: 'flip' });
+  add('Picture', 'Reset picture', () => el.filtersReset.click(), { keywords: 'brightness contrast colour' });
+  for (const [view, label] of [['controls', 'Controls'], ['tools', 'Tools'], ['chapters', 'Contents'], ['notes', 'Notes'], ['smart', 'Smart']]) {
+    add('Go to', `${label} tab`, () => showView(view), { keywords: 'tab view' });
+  }
+  for (const theme of THEMES) {
+    add('Theme', `${theme[0].toUpperCase()}${theme.slice(1)} theme`, () => {
+      if (!appSettings) return;
+      appSettings.theme = theme;
+      applyTheme(theme);
+      api.setSetting('theme', theme);
+    }, { needsVideo: false, keywords: 'dark light appearance' });
+  }
+  add('Help', 'Keyboard shortcuts', () => el.keysSheet.showPopover(), { hint: '?', needsVideo: false });
+  return list;
+}
+
+// Every word of the query must appear (in order of typing) in the label, group or keywords.
+function paletteScore(item, query) {
+  if (!query) return 1;
+  const haystack = `${item.label} ${item.group} ${item.keywords}`.toLowerCase();
+  let score = 0;
+  for (const word of query.toLowerCase().split(/\s+/).filter(Boolean)) {
+    const at = haystack.indexOf(word);
+    if (at < 0) return 0;
+    score += at === 0 ? 3 : item.label.toLowerCase().includes(word) ? 2 : 1;
+  }
+  return score;
+}
+
+function renderPalette() {
+  const query = el.paletteInput.value.trim();
+  palette.items = paletteCommands()
+    .map((item) => ({ item, score: paletteScore(item, query) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 60)
+    .map((entry) => entry.item);
+  palette.selected = Math.min(palette.selected, Math.max(0, palette.items.length - 1));
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = palette.items.map((item, i) => {
+    const li = document.createElement('li');
+    li.id = `cmd-${i}`;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(i === palette.selected));
+    const group = document.createElement('span');
+    group.className = 'group';
+    group.textContent = item.group;
+    const label = document.createElement('span');
+    // Bold the first typed word where it appears in the label.
+    const at = words.length ? item.label.toLowerCase().indexOf(words[0]) : -1;
+    if (at >= 0) {
+      const strong = document.createElement('b');
+      strong.textContent = item.label.slice(at, at + words[0].length);
+      label.append(item.label.slice(0, at), strong, item.label.slice(at + words[0].length));
+    } else {
+      label.textContent = item.label;
+    }
+    li.append(group, label);
+    if (item.hint) {
+      const hint = document.createElement('small');
+      hint.textContent = item.hint;
+      li.append(hint);
+    }
+    li.addEventListener('mousemove', () => selectPalette(i, false));
+    li.addEventListener('click', () => runPalette(i));
+    return li;
+  });
+  if (!rows.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = 'No command matches';
+    rows.push(empty);
+  }
+  el.paletteList.replaceChildren(...rows);
+  el.paletteInput.setAttribute('aria-activedescendant', palette.items.length ? `cmd-${palette.selected}` : '');
+}
+
+function selectPalette(index, scroll = true) {
+  if (!palette.items.length) return;
+  palette.selected = (index + palette.items.length) % palette.items.length;
+  [...el.paletteList.children].forEach((li, i) => li.setAttribute('aria-selected', String(i === palette.selected)));
+  el.paletteInput.setAttribute('aria-activedescendant', `cmd-${palette.selected}`);
+  if (scroll) el.paletteList.children[palette.selected]?.scrollIntoView({ block: 'nearest' });
+}
+
+function runPalette(index) {
+  const item = palette.items[index];
+  if (!item) return;
+  el.palette.hidePopover();
+  item.run();
+}
+
+function togglePalette() {
+  if (el.palette.matches(':popover-open')) {
+    el.palette.hidePopover();
+    return;
+  }
+  document.querySelectorAll('[popover]:popover-open').forEach((open) => open.hidePopover());
+  el.paletteInput.value = '';
+  palette.selected = 0;
+  renderPalette();
+  el.palette.showPopover();
+  el.paletteInput.focus();
+}
+
+function bindPalette() {
+  el.paletteInput.addEventListener('input', () => {
+    palette.selected = 0;
+    renderPalette();
+  });
+  el.paletteInput.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      selectPalette(palette.selected + 1);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      selectPalette(palette.selected - 1);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      runPalette(palette.selected);
+    }
+    event.stopPropagation(); // typing here never triggers the single-key shortcuts
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Spaced review: how many notes are due (reviewing happens in the library)
+// ---------------------------------------------------------------------------
+const review = { count: 0 };
+
+async function refreshReviewCount() {
+  try {
+    const all = await api.getAllLocal();
+    review.count = globalThis.OneClickReview.dueItems(all).items.length;
+  } catch {
+    review.count = 0;
+  }
+  el.reviewCount.hidden = review.count === 0;
+  setText(el.reviewCount, String(review.count));
+  el.openLibrary.title = review.count
+    ? `${review.count} note${review.count === 1 ? '' : 's'} to review today — opens the library in review mode`
+    : 'All your notes, across every video';
 }
 
 // ---------------------------------------------------------------------------
@@ -2934,6 +3284,8 @@ function bindControls(settings) {
   bindFilters();
   bindSmart(settings);
   bindTranscript();
+  bindReading();
+  bindPalette();
   renderGlobalKeys();
   el.shortcutsEdit.addEventListener('click', () => api.openShortcuts());
 
@@ -2952,7 +3304,12 @@ function bindControls(settings) {
     },
     '/': () => {
       showView('chapters');
-      setContentsMode('transcript', { focusSearch: true });
+      setContentsMode('transcript', { focusSearch: !reading.on });
+    },
+    r: () => {
+      showView('chapters');
+      setContentsMode('transcript');
+      setReading(!reading.on);
     },
     k: togglePlay,
     ' ': togglePlay,
@@ -2967,6 +3324,11 @@ function bindControls(settings) {
     '>': () => setSpeed(Number(el.speedSlider.value) + 0.25)
   };
   document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      togglePalette();
+      return;
+    }
     if (el.app.dataset.state === 'idle' || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.matches('input, textarea')) return;
@@ -3012,8 +3374,10 @@ async function poll() {
     settings.sponsorBlock = false;
     api.setSetting('sponsorBlock', false);
   }
+  appSettings = settings;
   bindTabs();
   bindControls(settings);
+  refreshReviewCount();
   bindBlock(settings);
   bindSchedule(settings);
   bindGoal(settings);

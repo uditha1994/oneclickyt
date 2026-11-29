@@ -52,6 +52,8 @@
     <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="i-playlist" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14.5v6l5-3z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-read" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5z"/><path d="M12 6.5v13"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6.5a2.5 2.5 0 1 0-2.5 2.5H9zm0 0V17m0-8h6m-6 8a2.5 2.5 0 1 1-2.5-2.5H9zm6-8V6.5a2.5 2.5 0 1 1 2.5 2.5zm0 0v8m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5zm0 0H9"/></symbol>
     <symbol id="i-books" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="M16.6 5.2l3.6-.9 3 15.6-3.6.9z"/></symbol>
   </svg>
 
@@ -92,7 +94,9 @@
         <dt><kbd>S</kbd></dt><dd>Copy current frame</dd>
         <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>Previous / next chapter</dd>
         <dt><kbd>N</kbd></dt><dd>New note</dd>
+        <dt><kbd>Ctrl</kbd><kbd>K</kbd></dt><dd>Command palette: everything, by name</dd>
         <dt><kbd>/</kbd></dt><dd>Search the transcript</dd>
+        <dt><kbd>R</kbd></dt><dd>Reading mode</dd>
         <dt><kbd>Shift</kbd><kbd>Click</kbd></dt><dd>Select transcript lines</dd>
         <dt><kbd>T</kbd> <kbd>I</kbd></dt><dd>Theater / mini player</dd>
         <dt><kbd>?</kbd></dt><dd>This sheet</dd>
@@ -213,6 +217,17 @@
         <p class="planner-note" id="planner-note" hidden></p>
       </div>
     </template>
+
+    <!-- Command palette (Ctrl/⌘+K) -->
+    <div class="palette" id="palette" popover aria-label="Command palette">
+      <div class="palette-input">
+        <svg><use href="#i-command"/></svg>
+        <input id="palette-input" placeholder="Type a command…  e.g. speed 1.5, loop, export" aria-label="Command" autocomplete="off" spellcheck="false"
+          role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list">
+      </div>
+      <ul class="palette-list" id="palette-list" role="listbox" aria-label="Commands"></ul>
+      <p class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close</p>
+    </div>
 
     <!-- Export one video as a Markdown page -->
     <div class="sheet export-sheet" id="export-sheet" popover aria-labelledby="export-title">
@@ -435,6 +450,7 @@
           <div class="contents-pane" id="pane-playlist" hidden></div>
 
           <div class="contents-pane" id="pane-transcript" hidden>
+            <div class="transcript-tools">
             <div class="search-box">
               <svg><use href="#i-search"/></svg>
               <input type="search" id="transcript-search" placeholder="Search the transcript  /" aria-label="Search the transcript" autocomplete="off" spellcheck="false">
@@ -442,8 +458,13 @@
               <button type="button" class="step-btn" id="hit-prev" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled><svg><use href="#i-up"/></svg></button>
               <button type="button" class="step-btn" id="hit-next" aria-label="Next match" title="Next match (Enter)" disabled><svg><use href="#i-down"/></svg></button>
             </div>
+            <p class="read-hint" id="read-hint" hidden>Select any words to save them as a quote</p>
+            <button type="button" class="tool-btn square" id="read-toggle" aria-pressed="false" title="Reading mode: the transcript as paragraphs (R)" aria-label="Reading mode"><svg><use href="#i-read"/></svg></button>
+            </div>
             <div class="transcript-wrap">
               <ol class="transcript-list" id="transcript-list" aria-label="Transcript"></ol>
+              <article class="transcript-read" id="transcript-read" aria-label="Transcript, reading mode" hidden></article>
+              <button type="button" class="read-save" id="read-save" hidden><svg><use href="#i-quote"/></svg>Save quote</button>
               <div class="transcript-state" id="transcript-state">
                 <div class="skeleton" id="transcript-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
                 <p id="transcript-state-text">Loading the transcript…</p>
@@ -474,7 +495,7 @@
             <div class="head-actions">
               <button type="button" class="step-btn wide" id="clips-play" title="Play this video’s clips one after another" hidden><svg><use href="#i-play"/></svg><span id="clips-play-text">Clips</span></button>
               <span class="readout" id="notes-count">0</span>
-              <button type="button" class="step-btn wide" id="open-library" title="All your notes, across every video"><svg><use href="#i-books"/></svg>Library</button>
+              <button type="button" class="step-btn wide" id="open-library" title="All your notes, across every video"><svg><use href="#i-books"/></svg>Library<em class="mini-count" id="review-count" hidden>0</em></button>
             </div>
           </div>
           <div class="note-compose">
@@ -570,6 +591,7 @@
   </div>
 
   <script src="scripts/schedule.js"></script>
+  <script src="scripts/review.js"></script>
   <script src="scripts/popup.js"></script>
 </body>
 </html>

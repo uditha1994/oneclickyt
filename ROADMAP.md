@@ -40,6 +40,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Daily watch-time limit | YouTube "Take a break", StayFocusd | **v1.9** |
 | Highlight videos you care about | BlockTube (no), PocketTube | **v1.10** |
 | Obsidian / Notion page export | YT SideNotes, Glasp | **v1.10** |
+| Reading view, spaced review | Readwise, LingQ, Anki | **v1.11** |
+| Command palette | Raycast-style launchers | **v1.11** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -131,10 +133,18 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 3. **Weekly report** in the watch-time sheet: top channels, topics (words shared by several videos first), and the
    change versus the previous week, from a per-video watch log kept for 30 days.
 
+## v1.11 — built now (Study flow)
+1. **Reading mode** for the transcript: paragraphs under chapter headings, a serif reading face, the current line
+   marked as the video plays; select words and **Save quote** stores them as a note with the exact range.
+2. **Spaced review** (`scripts/review.js`): Leitner steps of 1, 3, 7, 16 and 35 days, up to 20 reviews a day, in a
+   focused review dialog in the library (`1` Again / `2` Got it / `3` Done with it). The popup shows how many are due.
+3. **Command palette** (`Ctrl`/`⌘`+`K`): ~60 commands — playback, speed, quality, loop and clips, capture, chapters by
+   name, transcript, notes, smart features, tabs, theme — filtered as you type and run with Enter.
+
 ## Next
-- **Reading mode**: the transcript as a clean article next to the video, with highlights you can save as notes.
-- **Spaced review**: bring back your notes and clips a few days later, like flashcards.
-- **Keyboard-only mode for the side panel**: every control reachable without the mouse, with a command palette.
+- **Dual-language transcript**: two caption tracks side by side in reading mode, for language learners.
+- **Cloze review cards**: hide a key word in a note during review, then reveal it.
+- **Auto chapters** for videos without them, from pauses and topic changes in the transcript.
 
 ## Later
 - **AI summary and questions** from the transcript (needs an API key or a local model).

@@ -1,0 +1,45 @@
+// Spaced review of notes and clips, shared by the library (to review) and the popup (to count).
+// Each note gets a Leitner step: "Got it" moves it up a step (seen again 1, 3, 7, 16, then 35
+// days later), "Again" sends it back to the start. A note that has never been reviewed is due
+// a day after its video's notes were last saved. State lives in chrome.storage.local as
+// reviewState: { "<videoId>:<noteId>": { step, due, retired? } }.
+globalThis.OneClickReview ??= (() => {
+  const DAY = 86400000;
+  const INTERVALS = [1, 3, 7, 16, 35]; // days
+  const DAILY_LIMIT = 20;
+  const NOTE_KEY = /^notes:([\w-]{6,20})$/;
+
+  const keyOf = (videoId, noteId) => `${videoId}:${noteId}`;
+
+  // Everything due now, oldest first, up to the daily limit (minus what was already reviewed today).
+  function dueItems(all, now = Date.now()) {
+    const state = all.reviewState || {};
+    const reviewedToday = (all.reviewLog?.day === new Date(now).toLocaleDateString('en-CA')) ? all.reviewLog.count || 0 : 0;
+    const items = [];
+    for (const [storageKey, record] of Object.entries(all)) {
+      const match = storageKey.match(NOTE_KEY);
+      if (!match || !Array.isArray(record?.items)) continue;
+      for (const note of record.items) {
+        const key = keyOf(match[1], note.id);
+        const entry = state[key];
+        if (entry?.retired) continue;
+        const due = entry?.due ?? (record.updatedAt || now) + DAY;
+        if (due <= now) items.push({ key, videoId: match[1], video: record, note, step: entry?.step ?? 0, due });
+      }
+    }
+    items.sort((a, b) => a.due - b.due);
+    return { items: items.slice(0, Math.max(0, DAILY_LIMIT - reviewedToday)), total: items.length, reviewedToday };
+  }
+
+  // The next state of one note after a review. grade: 'again' | 'good' | 'retire'.
+  function grade(entry, gradeName, now = Date.now()) {
+    if (gradeName === 'retire') return { ...entry, retired: true };
+    const step = gradeName === 'good' ? Math.min(INTERVALS.length - 1, (entry?.step ?? -1) + 1) : 0;
+    return { step, due: now + INTERVALS[step] * DAY };
+  }
+
+  // Days until the next review if the note is marked "Got it" now (for the button hint).
+  const nextInterval = (entry) => INTERVALS[Math.min(INTERVALS.length - 1, (entry?.step ?? -1) + 1)];
+
+  return { dueItems, grade, nextInterval, keyOf, DAILY_LIMIT };
+})();
