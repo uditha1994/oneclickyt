@@ -128,6 +128,17 @@ if (!globalThis.__oneClickYTContent) {
     /* Content filter: hidden cards, the peek view, and the quick-hide button + menu. */
     html:not([data-ocyt-peek]) [data-ocyt-hide] { display: none !important; }
     html[data-ocyt-peek] [data-ocyt-hide] { opacity: .35; outline: 2px dashed #ff3b3f; outline-offset: -2px; border-radius: 12px; }
+    /* Highlights: a warm ring around the thumbnail and a label with the matching word. */
+    [data-ocyt-mark] { position: relative; }
+    [data-ocyt-mark] :is(ytd-thumbnail, yt-thumbnail-view-model, a[class*="ContentImage"]) {
+      outline: 3px solid #facc15 !important; outline-offset: 2px; border-radius: 12px;
+    }
+    [data-ocyt-mark]::after {
+      content: "★ " attr(data-ocyt-mark); position: absolute; top: 8px; right: 8px; z-index: 5;
+      max-width: 60%; padding: 3px 8px; border-radius: 999px; pointer-events: none;
+      font: 700 11px/1.3 Roboto, system-ui, sans-serif; color: #1a1300; background: #facc15;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px rgb(0 0 0 / .3);
+    }
     .ocyt-qh {
       position: fixed; z-index: 2300; display: grid; place-items: center;
       width: 30px; height: 30px; border-radius: 9px; border: 0; cursor: pointer;
@@ -819,6 +830,7 @@ if (!globalThis.__oneClickYTContent) {
     if (!video) return;
     if (!video.paused && !adActive && !isAdShowing() && dt < 1) {
       watchTime.pending += dt;
+      logWatch(dt);
       if (Math.floor(now / 5000) !== Math.floor((now - dt * 1000) / 5000)) checkGoal(video);
       const rate = video.playbackRate;
       const normal = silenceFast ? silenceNormalRate : rate;
@@ -955,11 +967,23 @@ if (!globalThis.__oneClickYTContent) {
   const HOST_SELECTOR = 'ytd-rich-item-renderer, ytm-shorts-lockup-view-model-v2';
   const fold = (text) => (text || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
   const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const filterState = { matchers: [], signatures: new WeakMap(), version: 0, hiddenHere: new Map(), stats: { ids: new Set(), rules: {}, comments: 0 } };
+  const filterState = { matchers: [], highlights: [], signatures: new WeakMap(), version: 0, hiddenHere: new Map(), stats: { ids: new Set(), rules: {}, comments: 0 } };
 
   function buildMatchers() {
     filterState.version += 1;
-    filterState.matchers = (settings.blockRules || []).map((rule) => {
+    const rules = settings.blockRules || [];
+    filterState.highlights = rules.filter((rule) => rule.type === 'highlight').map((rule) => {
+      // A highlight is a word or phrase, or an @channel.
+      const value = String(rule.value || '');
+      if (value.startsWith('@')) {
+        const handle = value.toLowerCase();
+        return { rule, test: (card) => card.handle === handle || fold(card.channel) === fold(rule.name || value.slice(1)) };
+      }
+      const words = fold(value).split(' ').map(escapeRegExp).join('\\s+');
+      const pattern = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${words}(?![\\p{L}\\p{M}\\p{N}])`, 'iu');
+      return { rule, test: (card) => pattern.test(fold(card.title)) || fold(card.channel) === fold(value) };
+    });
+    filterState.matchers = rules.filter((rule) => rule.type !== 'highlight').map((rule) => {
       if (rule.type === 'keyword') {
         // Whole words in any script: letters, combining marks and digits form a word.
         const words = fold(rule.value).split(' ').map(escapeRegExp).join('\\s+');
@@ -1089,7 +1113,7 @@ if (!globalThis.__oneClickYTContent) {
   function scanCards() {
     scanTimer = null;
     const hasTiming = settings.blockMinLength > 0 || settings.blockMaxAge > 0 || settings.hideWatched > 0;
-    const paused = filterPaused() || (!filterState.matchers.length && !hasTiming);
+    const paused = filterPaused() || (!filterState.matchers.length && !hasTiming && !filterState.highlights.length);
     const seen = new Set();
     for (const el of document.querySelectorAll(CARD_SELECTOR)) {
       // Nested matches (a lockup inside a rich item) are handled by the outer card.
@@ -1099,6 +1123,7 @@ if (!globalThis.__oneClickYTContent) {
       seen.add(host);
       if (paused) {
         if (host.hasAttribute('data-ocyt-hide')) host.removeAttribute('data-ocyt-hide');
+        if (host.hasAttribute('data-ocyt-mark')) host.removeAttribute('data-ocyt-mark');
         continue;
       }
       const card = cardInfo(el);
@@ -1107,6 +1132,10 @@ if (!globalThis.__oneClickYTContent) {
       if (filterState.signatures.get(host) === signature) continue;
       filterState.signatures.set(host, signature);
       const hit = (card.title || card.id ? filterState.matchers.find((m) => m.test(card)) : null) || timingHit(card);
+      // Highlights: only on cards that stay visible.
+      const mark = !hit && card.title ? filterState.highlights.find((m) => m.test(card)) : null;
+      if (mark) host.setAttribute('data-ocyt-mark', mark.rule.name || mark.rule.value);
+      else if (host.hasAttribute('data-ocyt-mark')) host.removeAttribute('data-ocyt-mark');
       if (hit) {
         host.setAttribute('data-ocyt-hide', hit.rule.id);
         if (card.id && !filterState.stats.ids.has(card.id)) {
@@ -1156,6 +1185,7 @@ if (!globalThis.__oneClickYTContent) {
   document.addEventListener('yt-navigate-finish', scheduleScan);
 
   const hiddenOnPage = () => document.querySelectorAll('[data-ocyt-hide]:not(ytd-comment-thread-renderer, ytd-comment-view-model, ytd-comment-renderer)').length;
+  const markedOnPage = () => document.querySelectorAll('[data-ocyt-mark]').length;
   const hiddenComments = () => document.querySelectorAll('ytd-comment-thread-renderer[data-ocyt-hide], ytd-comment-replies-renderer [data-ocyt-hide]').length;
 
   // Daily count of hidden videos (each video once), and how often each rule matched.
@@ -1335,12 +1365,17 @@ if (!globalThis.__oneClickYTContent) {
       showPageToast(`${message} · ${hiddenOnPage()} hidden on this page`, 'Undo', () => removeRules(added.map((r) => r.id)));
     };
 
-    menu.append(heading('Hide from your YouTube'));
+    menu.append(heading('Hide or highlight'));
     const row = document.createElement('div');
     row.className = 'ocyt-row';
     if (card.channel || card.handle) {
       row.append(option(`Channel: ${card.channel || card.handle}`, 'everywhere', () =>
         hideWith([{ type: 'channel', value: card.handle || card.channel, name: card.channel || card.handle }], `Hiding ${card.channel || card.handle}`)));
+    }
+    if (card.channel || card.handle) {
+      const name = card.channel || card.handle;
+      row.append(option(`★ Highlight ${name}`, 'instead', () =>
+        hideWith([{ type: 'highlight', value: card.handle || name, name }], `Highlighting ${name}`)));
     }
     if (card.id) {
       row.append(option('Just this video', '', () =>
@@ -1529,7 +1564,21 @@ if (!globalThis.__oneClickYTContent) {
 
   // ---- Daily watch time and goal ---------------------------------------------------------------
   // Wall-clock time while a video plays (ads excluded), per day for the last 30 days.
-  const watchTime = { pending: 0, today: 0, day: today(), nextReminder: 0 };
+  const watchTime = { pending: 0, today: 0, day: today(), nextReminder: 0, videos: {} };
+
+  // Per-video watch time (title and channel), for the weekly report.
+  function logWatch(dt) {
+    const id = currentVideoId();
+    if (!id) return;
+    let entry = watchTime.videos[id];
+    if (!entry) {
+      entry = { s: 0, t: '', c: '' };
+      watchTime.videos[id] = entry;
+    }
+    entry.s += dt;
+    if (!entry.t) entry.t = document.title.replace(/^\(\d+\)\s*/, '').replace(/ - YouTube$/, '').slice(0, 140);
+    if (!entry.c) entry.c = watchChannel().name || '';
+  }
   chrome.storage.local.get(['watchTime', 'goalReminder']).then(({ watchTime: stored = {}, goalReminder = {} }) => {
     watchTime.today = stored.days?.[today()] || 0;
     if (goalReminder.day === today()) watchTime.nextReminder = goalReminder.next || 0;
@@ -1539,6 +1588,9 @@ if (!globalThis.__oneClickYTContent) {
     const seconds = watchTime.pending;
     if (seconds < 1) return;
     watchTime.pending = 0;
+    const videos = watchTime.videos;
+    watchTime.videos = {};
+    flushWatchLog(videos);
     const { watchTime: stored = {} } = await chrome.storage.local.get('watchTime');
     const days = stored.days || {};
     days[today()] = (days[today()] || 0) + seconds;
@@ -1546,6 +1598,19 @@ if (!globalThis.__oneClickYTContent) {
     for (const day of Object.keys(days)) if (!keep.has(day)) delete days[day];
     watchTime.today = days[today()];
     await chrome.storage.local.set({ watchTime: { days } });
+  }
+
+  async function flushWatchLog(videos) {
+    const entries = Object.entries(videos).filter(([, v]) => v.s >= 1);
+    if (!entries.length) return;
+    const { watchLog = {} } = await chrome.storage.local.get('watchLog');
+    const day = (watchLog[today()] ||= { videos: {} });
+    for (const [id, v] of entries) {
+      const known = day.videos[id] || { s: 0, t: v.t, c: v.c };
+      day.videos[id] = { s: Math.round(known.s + v.s), t: v.t || known.t, c: v.c || known.c };
+    }
+    for (const key of Object.keys(watchLog).sort().slice(0, -30)) delete watchLog[key];
+    await chrome.storage.local.set({ watchLog });
   }
 
   const formatMinutes = (seconds) => {
@@ -1713,7 +1778,7 @@ if (!globalThis.__oneClickYTContent) {
     const video = getVideo();
     if (!video) {
       return {
-        ok: true, hasVideo: false, hiddenHere: hiddenOnPage(), peek: document.documentElement.hasAttribute('data-ocyt-peek'),
+        ok: true, hasVideo: false, hiddenHere: hiddenOnPage(), markedHere: markedOnPage(), peek: document.documentElement.hasAttribute('data-ocyt-peek'),
         hasPlaylist: location.pathname === '/playlist' && new URLSearchParams(location.search).has('list')
       };
     }
@@ -1751,6 +1816,7 @@ if (!globalThis.__oneClickYTContent) {
       filters: { ...filters },
       hiddenHere: hiddenOnPage(),
       commentsHidden: hiddenComments(),
+      markedHere: markedOnPage(),
       peek: document.documentElement.hasAttribute('data-ocyt-peek'),
       focusActive: globalThis.OneClickSchedule?.isActive(settings.focusSchedule) ?? true,
       watchedToday: Math.round(watchTime.today + watchTime.pending),
