@@ -1,0 +1,547 @@
+// OneClickYT notes library: every video's notes on one page.
+// Notes live in chrome.storage.local as `notes:<videoId>` →
+// { title, author, updatedAt, items: [{ id, t, text, bookmark? }] }.
+// Opened outside the extension (as a plain file), it runs on sample data.
+
+const $ = (selector) => document.querySelector(selector);
+
+const el = {
+  stats: $('#stats'),
+  search: $('#search'),
+  sort: $('#sort'),
+  onlyBookmarks: $('#only-bookmarks'),
+  index: $('#index'),
+  feed: $('#feed'),
+  empty: $('#empty'),
+  emptyTitle: $('#empty-title'),
+  emptyText: $('#empty-text'),
+  bookmarkKeys: $('#bookmark-keys'),
+  exportMd: $('#export-md'),
+  backup: $('#backup'),
+  restore: $('#restore'),
+  restoreFile: $('#restore-file'),
+  toast: $('#toast'),
+  toastText: $('#toast-text'),
+  toastAction: $('#toast-action')
+};
+
+const NOTE_KEY = /^notes:([\w-]{6,20})$/;
+
+// ---------------------------------------------------------------------------
+// Storage (the extension's, or an in-memory sample outside it)
+// ---------------------------------------------------------------------------
+const store = globalThis.chrome?.storage?.local ? createExtensionStore() : createPreviewStore();
+
+function createExtensionStore() {
+  return {
+    getAll: () => chrome.storage.local.get(null),
+    set: (values) => chrome.storage.local.set(values),
+    remove: (keys) => chrome.storage.local.remove(keys),
+    onChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && Object.keys(changes).some((key) => NOTE_KEY.test(key))) listener();
+    }),
+    commands: () => chrome.commands?.getAll?.() ?? Promise.resolve([]),
+    version: chrome.runtime.getManifest().version
+  };
+}
+
+function createPreviewStore() {
+  const day = 86400000;
+  const data = {
+    'notes:prev1ew': {
+      title: 'Designing calm interfaces — a deep dive into motion, rhythm and restraint', author: 'Studio Notes',
+      updatedAt: Date.now() - 3600000,
+      items: [
+        { id: 'a1', t: 74, text: 'Rhythm: use a 4px baseline and stick to it' },
+        { id: 'a2', t: 251, text: 'Motion should explain state changes, never decorate' },
+        { id: 'a3', t: 298, text: 'Restraint checklist:\n1. one accent colour\n2. one display size' },
+        { id: 'a4', t: 618, text: 'Bookmark · Motion with purpose', bookmark: true }
+      ]
+    },
+    'notes:aircAruvnKk': {
+      title: 'But what is a neural network? | Deep learning chapter 1', author: '3Blue1Brown',
+      updatedAt: Date.now() - 2 * day,
+      items: [
+        { id: 'b1', t: 263, text: 'A neuron holds a number between 0 and 1 — its activation' },
+        { id: 'b2', t: 512, text: '“Weights” are the dials; the bias shifts how easily a neuron lights up' },
+        { id: 'b3', t: 845, text: 'Sigmoid squishes the weighted sum into 0–1; ReLU is used more today' },
+        { id: 'b4', t: 1032, text: 'Bookmark · Counting weights and biases', bookmark: true }
+      ]
+    },
+    'notes:rfscVS0vtbw': {
+      title: 'Learn Python - Full Course for Beginners', author: 'freeCodeCamp.org',
+      updatedAt: Date.now() - 9 * day,
+      items: [
+        { id: 'c1', t: 1820, text: 'f-strings: f"{name} is {age}"' },
+        { id: 'c2', t: 7344, text: 'Dictionaries map keys to values; .get() avoids KeyError' }
+      ]
+    }
+  };
+  const listeners = [];
+  const notify = () => listeners.forEach((listener) => listener());
+  return {
+    getAll: async () => structuredClone(data),
+    set: async (values) => { Object.assign(data, structuredClone(values)); notify(); },
+    remove: async (keys) => { [].concat(keys).forEach((key) => delete data[key]); notify(); },
+    onChange: (listener) => listeners.push(listener),
+    commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
+    version: '1.5.0'
+  };
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+let videos = []; // [{ id, key, title, author, updatedAt, items }]
+let editing = null; // note id being edited; re-renders wait while it's open
+let refreshPending = false;
+
+async function load() {
+  const all = await store.getAll();
+  videos = Object.entries(all)
+    .filter(([key, value]) => NOTE_KEY.test(key) && Array.isArray(value?.items) && value.items.length)
+    .map(([key, value]) => ({
+      id: key.match(NOTE_KEY)[1],
+      key,
+      title: value.title || 'Untitled video',
+      author: value.author || '',
+      updatedAt: value.updatedAt || 0,
+      items: [...value.items].sort((a, b) => a.t - b.t)
+    }));
+  render();
+}
+
+const toStored = (video) => ({
+  title: video.title, author: video.author, updatedAt: Date.now(),
+  items: video.items.map(({ id, t, text, bookmark }) => (bookmark ? { id, t, text, bookmark } : { id, t, text }))
+});
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+function formatTime(seconds) {
+  const s = Math.max(0, Math.floor(seconds || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+const relativeTime = (() => {
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const units = [['year', 31536e6], ['month', 2592e6], ['week', 6048e5], ['day', 864e5], ['hour', 36e5], ['minute', 6e4]];
+  return (time) => {
+    if (!time) return '';
+    const diff = time - Date.now();
+    for (const [unit, ms] of units) {
+      if (Math.abs(diff) >= ms) return rtf.format(Math.round(diff / ms), unit);
+    }
+    return 'just now';
+  };
+})();
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const watchUrl = (id, t) => `https://www.youtube.com/watch?v=${id}${t ? `&t=${Math.floor(t)}s` : ''}`;
+const shortUrl = (id, t) => `https://youtu.be/${id}${t ? `?t=${Math.floor(t)}` : ''}`;
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function highlight(node, text, pattern) {
+  if (!pattern) {
+    node.textContent = text;
+    return;
+  }
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    const mark = document.createElement('mark');
+    mark.textContent = match[0];
+    parts.push(mark);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  node.replaceChildren(...parts);
+}
+
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+function button(label, iconName, { className = 'icon-btn', title } = {}) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  if (iconName) btn.append(icon(iconName));
+  if (className === 'icon-btn') btn.setAttribute('aria-label', label);
+  else btn.append(label);
+  if (title || className === 'icon-btn') btn.title = title || label;
+  return btn;
+}
+
+let toastTimer;
+function toast(message, { action, onAction } = {}) {
+  el.toastText.textContent = message;
+  el.toastAction.hidden = !action;
+  el.toastAction.textContent = action || '';
+  el.toastAction.onclick = action ? () => { onAction(); hideToast(); } : null;
+  el.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, action ? 6000 : 2200);
+}
+const hideToast = () => el.toast.classList.remove('show');
+
+function download(text, filename, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+function visibleVideos() {
+  const query = el.search.value.trim();
+  const pattern = query ? new RegExp(escapeRegExp(query), 'i') : null;
+  const onlyBookmarks = el.onlyBookmarks.checked;
+  const sorters = {
+    recent: (a, b) => b.updatedAt - a.updatedAt,
+    title: (a, b) => a.title.localeCompare(b.title),
+    count: (a, b) => b.items.length - a.items.length
+  };
+  return videos
+    .map((video) => {
+      const metaMatch = !!pattern && (pattern.test(video.title) || pattern.test(video.author));
+      const items = video.items.filter((note) =>
+        (!onlyBookmarks || note.bookmark) && (!pattern || metaMatch || pattern.test(note.text)));
+      return { video, items };
+    })
+    .filter(({ items }) => items.length)
+    .sort((a, b) => sorters[el.sort.value](a.video, b.video));
+}
+
+function render() {
+  if (editing) {
+    refreshPending = true;
+    return;
+  }
+  refreshPending = false;
+  const query = el.search.value.trim();
+  const pattern = query ? new RegExp(escapeRegExp(query), 'gi') : null;
+  const shown = visibleVideos();
+  const total = videos.reduce((sum, video) => sum + video.items.length, 0);
+  const bookmarks = videos.reduce((sum, video) => sum + video.items.filter((n) => n.bookmark).length, 0);
+
+  el.stats.textContent = total
+    ? `${plural(total, 'note')} · ${plural(videos.length, 'video')}${bookmarks ? ` · ${plural(bookmarks, 'bookmark')}` : ''}`
+    : 'Nothing saved yet';
+  document.body.classList.toggle('is-empty', !videos.length);
+  el.exportMd.disabled = el.backup.disabled = !videos.length;
+
+  el.empty.hidden = shown.length > 0;
+  if (!shown.length) {
+    const filtered = videos.length > 0;
+    el.emptyTitle.textContent = filtered ? 'Nothing matches' : 'No notes yet';
+    el.emptyText.hidden = filtered;
+  }
+
+  el.feed.replaceChildren(...shown.map(({ video, items }) => renderCard(video, items, pattern)));
+  el.index.replaceChildren(...shown.map(({ video, items }) => {
+    const li = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = `#v-${video.id}`;
+    const title = document.createElement('span');
+    title.textContent = video.title;
+    const count = document.createElement('em');
+    count.textContent = String(items.length);
+    link.append(title, count);
+    li.append(link);
+    return li;
+  }));
+}
+
+function renderCard(video, items, pattern) {
+  const card = document.createElement('article');
+  card.className = 'card';
+  card.id = `v-${video.id}`;
+
+  const head = document.createElement('header');
+  head.className = 'card-head';
+  const thumb = document.createElement('a');
+  thumb.className = 'thumb';
+  thumb.href = watchUrl(video.id);
+  thumb.target = '_blank';
+  thumb.rel = 'noopener';
+  thumb.setAttribute('aria-label', `Open “${video.title}” on YouTube`);
+  const img = document.createElement('img');
+  img.loading = 'lazy';
+  img.alt = '';
+  img.src = `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`;
+  img.addEventListener('error', () => img.remove());
+  thumb.append(img);
+
+  const meta = document.createElement('div');
+  meta.className = 'card-meta';
+  const h2 = document.createElement('h2');
+  const titleLink = document.createElement('a');
+  titleLink.href = watchUrl(video.id);
+  titleLink.target = '_blank';
+  titleLink.rel = 'noopener';
+  highlight(titleLink, video.title, pattern);
+  h2.append(titleLink);
+  const sub = document.createElement('p');
+  const author = document.createElement('span');
+  highlight(author, video.author, pattern);
+  sub.append(author, `${video.author ? ' · ' : ''}${plural(video.items.length, 'note')} · ${relativeTime(video.updatedAt)}`);
+  meta.append(h2, sub);
+
+  const actions = document.createElement('div');
+  actions.className = 'card-actions';
+  const copy = button('Copy as Markdown', 'copy');
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(videoMarkdown(video));
+      toast(`Copied notes for “${video.title}”`);
+    } catch {
+      toast('Clipboard blocked');
+    }
+  });
+  const remove = button('Delete all notes for this video', 'trash', { title: 'Delete all notes for this video' });
+  remove.addEventListener('click', () => deleteVideo(video));
+  actions.append(copy, remove);
+  head.append(thumb, meta, actions);
+
+  const list = document.createElement('ol');
+  list.className = 'notes';
+  for (const note of items) list.append(renderNote(video, note, pattern));
+
+  card.append(head, list);
+  if (items.length < video.items.length) {
+    const more = document.createElement('p');
+    more.className = 'card-more';
+    more.textContent = `${plural(video.items.length - items.length, 'other note')} hidden by the filter`;
+    card.append(more);
+  }
+  return card;
+}
+
+function renderNote(video, note, pattern) {
+  const li = document.createElement('li');
+  li.className = note.bookmark ? 'note bookmark' : 'note';
+
+  const time = document.createElement('a');
+  time.className = 'time';
+  time.href = watchUrl(video.id, note.t);
+  time.target = '_blank';
+  time.rel = 'noopener';
+  time.title = 'Open the video at this moment';
+  if (note.bookmark) time.append(icon('star'));
+  time.append(formatTime(note.t));
+
+  const text = document.createElement('p');
+  text.className = 'text';
+  highlight(text, note.text, pattern);
+  text.addEventListener('dblclick', () => startEdit(video, note, li, text));
+
+  const tools = document.createElement('div');
+  tools.className = 'note-tools';
+  const edit = button('Edit note', 'pencil');
+  edit.addEventListener('click', () => startEdit(video, note, li, text));
+  const del = button('Delete note', 'x');
+  del.addEventListener('click', () => deleteNote(video, note));
+  tools.append(edit, del);
+
+  li.append(time, text, tools);
+  return li;
+}
+
+// ---------------------------------------------------------------------------
+// Editing and deleting (with Undo)
+// ---------------------------------------------------------------------------
+function startEdit(video, note, li, textNode) {
+  if (editing) return;
+  editing = note.id;
+  li.classList.add('editing');
+  const area = document.createElement('textarea');
+  area.value = note.text;
+  area.rows = Math.min(8, Math.max(2, note.text.split('\n').length + 1));
+  area.setAttribute('aria-label', `Edit note at ${formatTime(note.t)}`);
+  textNode.replaceWith(area);
+  area.focus();
+  area.setSelectionRange(area.value.length, area.value.length);
+
+  let finished = false;
+  const finish = async (save) => {
+    if (finished) return;
+    finished = true;
+    editing = null;
+    const next = area.value.trim();
+    if (save && next && next !== note.text) {
+      note.text = next;
+      await store.set({ [video.key]: toStored(video) });
+      toast('Note saved');
+    }
+    render();
+  };
+  area.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      finish(true);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      finish(false);
+    }
+  });
+  area.addEventListener('blur', () => finish(true));
+}
+
+async function deleteNote(video, note) {
+  const before = video.items;
+  video.items = before.filter((n) => n.id !== note.id);
+  await (video.items.length ? store.set({ [video.key]: toStored(video) }) : store.remove(video.key));
+  toast('Note deleted', {
+    action: 'Undo',
+    onAction: () => {
+      video.items = before;
+      store.set({ [video.key]: toStored(video) });
+    }
+  });
+}
+
+async function deleteVideo(video) {
+  const snapshot = toStored(video);
+  await store.remove(video.key);
+  toast(`Deleted ${plural(video.items.length, 'note')} for “${video.title}”`, {
+    action: 'Undo',
+    onAction: () => store.set({ [video.key]: snapshot })
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Export, backup, restore
+// ---------------------------------------------------------------------------
+function videoMarkdown(video) {
+  return [
+    `## ${video.title}`,
+    '',
+    `${video.author ? `${video.author} · ` : ''}${shortUrl(video.id)}`,
+    '',
+    ...video.items.map((n) =>
+      `- [${formatTime(n.t)}](${shortUrl(video.id, n.t)}) ${n.bookmark ? '★ ' : ''}${n.text.replace(/\n/g, '\n  ')}`),
+    ''
+  ].join('\n');
+}
+
+const today = () => new Date().toLocaleDateString('en-CA');
+
+function exportMarkdown() {
+  const list = visibleVideos().map(({ video }) => video);
+  const filtered = list.length < videos.length;
+  const body = (filtered ? list : [...videos].sort((a, b) => b.updatedAt - a.updatedAt)).map(videoMarkdown).join('\n');
+  download(`# YouTube notes\n\nExported from OneClickYT on ${today()}\n\n${body}`, `OneClickYT notes — ${today()}.md`, 'text/markdown');
+  toast(filtered ? `Exported the ${plural(list.length, 'video')} shown` : `Exported ${plural(videos.length, 'video')}`);
+}
+
+function backup() {
+  const notes = Object.fromEntries(videos.map((video) => [video.key, toStored(video)]));
+  const payload = { app: 'OneClickYT', kind: 'notes-backup', version: store.version, exportedAt: new Date().toISOString(), notes };
+  download(JSON.stringify(payload, null, 2), `OneClickYT notes backup — ${today()}.json`, 'application/json');
+  toast('Backup saved to Downloads');
+}
+
+async function restore(file) {
+  let payload;
+  try {
+    payload = JSON.parse(await file.text());
+  } catch {
+    toast('That file isn’t a OneClickYT backup');
+    return;
+  }
+  const incoming = payload?.kind === 'notes-backup' ? payload.notes : null;
+  if (!incoming || typeof incoming !== 'object') {
+    toast('That file isn’t a OneClickYT backup');
+    return;
+  }
+  const existing = new Map(videos.map((video) => [video.key, video]));
+  const updates = {};
+  let added = 0;
+  for (const [key, value] of Object.entries(incoming)) {
+    if (!NOTE_KEY.test(key) || !Array.isArray(value?.items)) continue;
+    const current = existing.get(key);
+    const known = new Set((current?.items || []).map((n) => n.id));
+    const fresh = value.items.filter((n) =>
+      n && typeof n.text === 'string' && Number.isFinite(n.t) && typeof n.id === 'string' && !known.has(n.id));
+    if (!fresh.length) continue;
+    added += fresh.length;
+    updates[key] = {
+      title: current?.title || String(value.title || 'Untitled video'),
+      author: current?.author || String(value.author || ''),
+      updatedAt: Date.now(),
+      items: [...(current?.items || []), ...fresh.map(({ id, t, text, bookmark }) => (bookmark ? { id, t, text, bookmark: true } : { id, t, text }))]
+    };
+  }
+  if (!added) {
+    toast('Nothing new — those notes are already here');
+    return;
+  }
+  await store.set(updates);
+  toast(`Restored ${plural(added, 'note')} from ${plural(Object.keys(updates).length, 'video')}`);
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+(function init() {
+  try {
+    const theme = localStorage.getItem('oneclickyt-theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  } catch { /* storage blocked */ }
+
+  let searchTimer;
+  el.search.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(render, 120);
+  });
+  el.search.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && el.search.value) {
+      el.search.value = '';
+      render();
+    }
+  });
+  el.sort.addEventListener('change', render);
+  el.onlyBookmarks.addEventListener('change', render);
+  el.exportMd.addEventListener('click', exportMarkdown);
+  el.backup.addEventListener('click', backup);
+  el.restore.addEventListener('click', () => el.restoreFile.click());
+  el.restoreFile.addEventListener('change', () => {
+    const [file] = el.restoreFile.files;
+    if (file) restore(file);
+    el.restoreFile.value = '';
+  });
+
+  document.addEventListener('keydown', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (event.key === '/' && !target?.matches('input, textarea, select')) {
+      event.preventDefault();
+      el.search.focus();
+    }
+  });
+  // Pick up changes from the popup or the bookmark shortcut while this page is open.
+  store.onChange(() => load());
+  el.feed.addEventListener('focusout', () => {
+    if (refreshPending && !editing) setTimeout(render, 0);
+  });
+
+  store.commands().then((commands) => {
+    const bookmark = commands.find((c) => c.name === 'add-bookmark');
+    if (bookmark?.shortcut) el.bookmarkKeys.textContent = bookmark.shortcut;
+  }).catch(() => {});
+
+  load();
+})();
