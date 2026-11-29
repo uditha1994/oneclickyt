@@ -27,7 +27,9 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Chapter navigation | YouTube itself (hard to reach in the player) | **v1.4** |
 | Brightness / contrast / mirror | Enhancer for YouTube | **v1.4** |
 | Time-saved stats | SmartPlay | **v1.4** |
-| Transcript search & export | YTubeTranscript, TubeNotes | Next (fragile: caption URLs now need player-generated params) |
+| Transcript search & export | YTubeTranscript, TubeNotes | **v1.5** |
+| Shortcuts that work from any tab | Video Speed Controller, Enhancer | **v1.5** |
+| One library for all notes | TubeNotes, YT SideNotes | **v1.5** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -61,12 +63,24 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 5. **Time saved** — versus watching at 1×, split into speed, silences, sponsors and ads,
    in total and for today.
 
+## v1.5 — built now (Study tools)
+1. **Transcript** in the Contents tab — follows playback, chapter headings between the lines, search with matches
+   marked on the seek bar, quote a line into notes, export as text or Markdown, any caption language.
+   How it works: YouTube now signs its caption requests, so bare caption URLs come back empty. A passive
+   PerformanceObserver notes the signed URL when the player loads captions; if they're off, captions are switched on
+   for ~0.2 s with the text hidden, then restored. That URL serves every track as timed JSON. No network code is patched.
+2. **Shortcuts anywhere in Chrome** via `chrome.commands`: play/pause, back 10 s and bookmark by default, plus
+   forward, speed and chapter commands you can bind. They reach the YouTube tab you used last, with an on-screen
+   confirmation in the player and a badge on the toolbar icon.
+3. **Bookmark the moment** (`Alt+Shift+B`): a note at the current time, named after the chapter.
+4. **Notes library** page: all notes across videos, search, inline edit, bookmarks filter, export everything as one
+   Markdown file, JSON backup and restore (merges, never overwrites).
+5. **Per-video memory** for picture settings and loop points, restored with an in-player Reset / Clear.
+
 ## Next
-- **Transcript panel**: search the transcript and jump, export with timestamps. Needs to read
-  the caption URL the player itself requests, since bare caption URLs now come back empty.
-- **Global keyboard commands** via `chrome.commands`, so shortcuts work without opening the popup.
-- **Notes library**: all notes across videos in one searchable page, export everything at once.
-- **Per-video playback memory** for filters and loop points.
+- **Clip list**: save A–B ranges as named clips per video, then export them as a list of links.
+- **Transcript to notes in bulk**: select several lines and add them as one note.
+- **Sync** notes through `chrome.storage.sync` (small libraries) or an export folder.
 
 ## Later
 - AI summaries, sync notes to Notion/Obsidian, playlist duration calculator.

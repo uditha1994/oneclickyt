@@ -1,8 +1,8 @@
 {
     "manifest_version": 3,
     "name": "OneClickYT",
-    "version": "1.4.0",
-    "description": "Enhance your YouTube experience with one-click controls",
+    "version": "1.5.0",
+    "description": "One-click YouTube controls, plus transcripts, timestamped notes and smart skipping for people who learn from video",
     "minimum_chrome_version": "123",
     "icons": {
         "16": "assets/icon16.png",
@@ -50,5 +50,46 @@
     ],
     "background": {
         "service_worker": "scripts/background.js"
+    },
+    "commands": {
+        "_execute_action": {
+            "suggested_key": {
+                "default": "Alt+Shift+Y"
+            },
+            "description": "Open OneClickYT"
+        },
+        "toggle-play": {
+            "suggested_key": {
+                "default": "Alt+Shift+K"
+            },
+            "description": "Play / pause the YouTube video"
+        },
+        "seek-back": {
+            "suggested_key": {
+                "default": "Alt+Shift+J"
+            },
+            "description": "Back 10 seconds"
+        },
+        "add-bookmark": {
+            "suggested_key": {
+                "default": "Alt+Shift+B"
+            },
+            "description": "Bookmark this moment in your notes"
+        },
+        "seek-forward": {
+            "description": "Forward 10 seconds"
+        },
+        "speed-up": {
+            "description": "Faster (+0.25×)"
+        },
+        "speed-down": {
+            "description": "Slower (−0.25×)"
+        },
+        "next-chapter": {
+            "description": "Next chapter"
+        },
+        "prev-chapter": {
+            "description": "Previous chapter"
+        }
     }
 }

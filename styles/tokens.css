@@ -1,0 +1,29 @@
+/* OneClickYT design tokens, shared by the popup and the notes library.
+   Theme follows the system by default; [data-theme] on <html> forces one. */
+
+:root {
+  color-scheme: light dark;
+
+  --bg:        light-dark(#f6f4ef, #0c0c0f);
+  --surface:   light-dark(#ffffff, #15151a);
+  --surface-2: light-dark(#efece5, #1d1d24);
+  --line:      light-dark(#e2ded5, #2a2a33);
+  --text:      light-dark(#17161a, #f3f3f5);
+  --muted:     light-dark(#6b6873, #9696a3);
+  --faint:     light-dark(#b9b5ac, #4a4a55);
+
+  --accent:      light-dark(#e3262c, #ff3b3f);
+  --accent-hot:  light-dark(#ff6a1f, #ff8a3d);
+  --accent-soft: light-dark(rgb(227 38 44 / .10), rgb(255 59 63 / .16));
+  --on-accent:   #ffffff;
+  --logo-glyph:  var(--bg);
+
+  --radius: 14px;
+  --radius-sm: 9px;
+  --shadow: light-dark(0 1px 2px rgb(20 16 10 / .06), 0 1px 0 rgb(255 255 255 / .03) inset);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, monospace;
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"]  { color-scheme: dark; }

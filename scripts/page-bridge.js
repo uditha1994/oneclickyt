@@ -71,6 +71,132 @@
     return [];
   }
 
+  // ---- Transcript ---------------------------------------------------------------
+  // Bare caption URLs now come back empty: the player signs its own caption
+  // requests. A passive PerformanceObserver notes the signed URL whenever the
+  // player fetches captions (nothing is patched). If captions are off, they are
+  // switched on for a moment, with the text hidden, so the player signs one.
+  // That URL then serves any of the video's caption tracks as timed JSON.
+  const captionUrls = new Map(); // videoId -> signed timedtext URL
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  try {
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (!entry.name.includes('/api/timedtext')) continue;
+        try {
+          const url = new URL(entry.name);
+          const v = url.searchParams.get('v');
+          if (v && (url.searchParams.has('pot') || url.searchParams.has('signature'))) captionUrls.set(v, entry.name);
+        } catch { /* not a URL */ }
+      }
+    }).observe({ type: 'resource', buffered: true });
+  } catch { /* PerformanceObserver unavailable */ }
+
+  const textOf = (value) => value?.simpleText || (value?.runs || []).map((r) => r.text).join('') || '';
+
+  function captionTracks(p, videoId) {
+    const response = p?.getPlayerResponse?.();
+    if (!response || response.videoDetails?.videoId !== videoId) return null;
+    const list = response.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    return list.map((t) => ({
+      lang: t.languageCode,
+      kind: t.kind === 'asr' ? 'asr' : '',
+      name: textOf(t.name) || t.languageCode
+    }));
+  }
+
+  // The track YouTube itself would show: the one on screen, else one in the
+  // page language, else English, else the first written track, else auto-generated.
+  function preferredTrack(p, tracks, wanted) {
+    const index = (lang, kind) => tracks.findIndex((t) => t.lang === lang && (kind === undefined || t.kind === kind));
+    if (wanted?.lang) {
+      const i = index(wanted.lang, wanted.kind || '');
+      if (i >= 0) return i;
+    }
+    const current = p.getOption?.('captions', 'track');
+    if (current?.languageCode) {
+      const i = index(current.languageCode, current.kind === 'asr' ? 'asr' : '');
+      if (i >= 0) return i;
+    }
+    const hl = (window.ytcfg?.get?.('HL') || navigator.language || 'en').split(/[-_]/)[0];
+    for (const lang of [hl, 'en']) {
+      const i = tracks.findIndex((t) => t.lang.split('-')[0] === lang && !t.kind);
+      if (i >= 0) return i;
+    }
+    const written = tracks.findIndex((t) => !t.kind);
+    return written >= 0 ? written : 0;
+  }
+
+  async function signedCaptionUrl(p, videoId, track) {
+    if (captionUrls.has(videoId)) return captionUrls.get(videoId);
+    const before = p.getOption?.('captions', 'track') || {};
+    const root = document.documentElement;
+    root.setAttribute('data-ocyt-cc-quiet', '');
+    try {
+      p.loadModule?.('captions');
+      p.setOption?.('captions', 'track', { languageCode: track.lang });
+      for (let waited = 0; waited < 5000 && !captionUrls.has(videoId); waited += 100) await sleep(100);
+    } finally {
+      // Put captions back exactly as they were.
+      p.setOption?.('captions', 'track', before.languageCode ? before : {});
+      setTimeout(() => root.removeAttribute('data-ocyt-cc-quiet'), 400);
+    }
+    return captionUrls.get(videoId) || null;
+  }
+
+  async function fetchTrack(signed, track) {
+    const url = new URL(signed);
+    url.searchParams.set('lang', track.lang);
+    if (track.kind) url.searchParams.set('kind', track.kind);
+    else url.searchParams.delete('kind');
+    url.searchParams.delete('tlang');
+    url.searchParams.set('fmt', 'json3');
+    const response = await fetch(url, { credentials: 'include' });
+    const text = response.ok ? await response.text() : '';
+    if (!text) return null;
+    const lines = [];
+    for (const event of JSON.parse(text).events || []) {
+      if (!event.segs) continue;
+      const line = event.segs.map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
+      if (!line || line === lines[lines.length - 1]?.text) continue;
+      lines.push({ start: Math.round((event.tStartMs || 0) / 100) / 10, text: line });
+    }
+    return track.kind === 'asr' ? mergeFragments(lines) : lines;
+  }
+
+  // Auto-generated captions arrive in 2–3 second fragments. Join them into
+  // sentence-sized lines so the transcript reads like text.
+  function mergeFragments(lines) {
+    const merged = [];
+    for (const line of lines) {
+      const last = merged[merged.length - 1];
+      const ended = !last || /[.?!…]["')\]]?$/.test(last.text) || last.text.length >= 90 || /^\[.*\]$/.test(line.text);
+      if (ended || line.start - last.start > 12) merged.push({ ...line });
+      else last.text += ` ${line.text}`;
+    }
+    return merged;
+  }
+
+  async function getTranscript(videoId, wanted) {
+    const p = player();
+    const tracks = captionTracks(p, videoId);
+    if (!tracks) return { ok: false, reason: 'loading' };
+    if (!tracks.length) return { ok: false, reason: 'none' };
+    const index = preferredTrack(p, tracks, wanted);
+    const track = tracks[index];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const signed = await signedCaptionUrl(p, videoId, track);
+      if (!signed) return { ok: false, reason: 'blocked', tracks, track: index };
+      try {
+        const lines = await fetchTrack(signed, track);
+        if (lines?.length) return { ok: true, videoId, tracks, track: index, lines };
+      } catch { /* fall through to a fresh signature */ }
+      captionUrls.delete(videoId); // stale signature: ask the player for a new one
+    }
+    return { ok: false, reason: 'empty', tracks, track: index };
+  }
+
   const methods = {
     getState() {
       const p = player();
@@ -131,6 +257,10 @@
       return getChapters(videoId);
     },
 
+    getTranscript(videoId, wanted) {
+      return getTranscript(videoId, wanted);
+    },
+
     seekTo(seconds) {
       const p = player();
       if (!p?.seekTo) return false;
@@ -149,12 +279,16 @@
     const { id, method, args = [] } = message || {};
     if (!Object.hasOwn(methods, method)) return;
 
-    let result = null;
+    const reply = (result) =>
+      window.dispatchEvent(new CustomEvent(RESPONSE, { detail: JSON.stringify({ id, result: result ?? null }) }));
+    let result;
     try {
       result = methods[method](...args);
     } catch {
       result = null;
     }
-    window.dispatchEvent(new CustomEvent(RESPONSE, { detail: JSON.stringify({ id, result }) }));
+    // Some methods (the transcript) are async.
+    if (result && typeof result.then === 'function') result.then(reply, () => reply(null));
+    else reply(result);
   });
 })();

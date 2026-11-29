@@ -61,6 +61,31 @@ const el = {
   chaptersCount: $('#chapters-count'),
   chapterPrev: $('#chapter-prev'),
   chapterNext: $('#chapter-next'),
+  chapterStepper: $('#chapter-stepper'),
+  contentsModes: $$('[data-contents]'),
+  paneChapters: $('#pane-chapters'),
+  paneTranscript: $('#pane-transcript'),
+  contentsNew: $('#contents-new'),
+  // transcript
+  transcriptLang: $('#transcript-lang'),
+  transcriptSearch: $('#transcript-search'),
+  transcriptHits: $('#transcript-hits'),
+  hitPrev: $('#hit-prev'),
+  hitNext: $('#hit-next'),
+  transcriptList: $('#transcript-list'),
+  transcriptState: $('#transcript-state'),
+  transcriptSkeleton: $('#transcript-skeleton'),
+  transcriptStateText: $('#transcript-state-text'),
+  transcriptRetry: $('#transcript-retry'),
+  transcriptNow: $('#transcript-now'),
+  transcriptStamps: $('#transcript-stamps'),
+  transcriptCopy: $('#transcript-copy'),
+  transcriptDownload: $('#transcript-download'),
+  globalKeys: $('#global-keys'),
+  globalKeysHint: $('#global-keys-hint'),
+  shortcutsEdit: $('#shortcuts-edit'),
+  openLibrary: $('#open-library'),
+  memorySwitch: $('#memory-switch'),
   // picture
   filterSliders: $$('[data-filter]'),
   mirrorBtn: $('#mirror-btn'),
@@ -179,6 +204,18 @@ function createExtensionApi() {
       chrome.tabs.create({ url: 'https://www.youtube.com/' });
       window.close();
     },
+    openLibrary: () => {
+      chrome.tabs.create({ url: chrome.runtime.getURL('library.html') });
+      window.close();
+    },
+    openShortcuts: () => {
+      chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+      window.close();
+    },
+    getCommands: () => chrome.commands.getAll(),
+    onLocalChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local') listener(changes);
+    }),
     version: chrome.runtime.getManifest().version
   };
 }
@@ -219,6 +256,32 @@ function createPreviewApi() {
     { start: 720, title: 'Restraint in practice' }, { start: 1080, title: 'Case study: a settings page' },
     { start: 1290, title: 'Q&A' }
   ];
+  const previewSentences = [
+    'Welcome back — today we look at what makes an interface feel calm.',
+    'Calm doesn’t mean empty; it means every element has a reason to be there.',
+    'Start with rhythm: a 4px baseline grid keeps spacing predictable.',
+    'When spacing is predictable, people stop noticing it, and that is the goal.',
+    'Next, motion. Motion should explain a change of state, never decorate it.',
+    'A panel that slides in tells you where it came from and where it will go.',
+    'Keep durations short: most transitions feel right between 150 and 250 milliseconds.',
+    'Easing matters more than duration. Ease out when things arrive.',
+    'Restraint is the hardest part. Pick one accent colour and defend it.',
+    'Use one display size for headings; let weight do the rest of the work.',
+    'Here is a settings page before the redesign. Notice how everything shouts.',
+    'After: the same controls, grouped by task, with quieter labels.',
+    'We removed two thirds of the borders and nothing got harder to find.',
+    'A good test: squint at the screen. What still stands out should matter most.',
+    'Let’s take a few questions from the chat.'
+  ];
+  const previewLines = Array.from({ length: 90 }, (_, i) => ({
+    start: Math.round(i * 18.2 * 10) / 10,
+    text: previewSentences[i % previewSentences.length]
+  }));
+  const previewTracks = [
+    { lang: 'en', kind: '', name: 'English' },
+    { lang: 'en', kind: 'asr', name: 'English (auto-generated)' },
+    { lang: 'si', kind: '', name: 'Sinhala' }
+  ];
   let last = Date.now();
   const tick = () => {
     const now = Date.now();
@@ -250,6 +313,12 @@ function createPreviewApi() {
       return { ok: true, loop: { ...l } };
     },
     getChapters: () => ({ ok: true, videoId: state.videoId, chapters: mode === 'nochapters' ? [] : previewChapters }),
+    getTranscript: async ({ lang, kind }) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (mode === 'notranscript') return { ok: false, reason: 'none' };
+      const i = Math.max(0, previewTracks.findIndex((t) => t.lang === lang && t.kind === (kind || '')));
+      return { ok: true, videoId: state.videoId, tracks: previewTracks, track: i, lines: previewLines };
+    },
     setFilters: (change) => {
       const f = state.filters;
       for (const key of ['brightness', 'contrast', 'saturate']) if (change[key] !== undefined) f[key] = Number(change[key]);
@@ -279,7 +348,21 @@ function createPreviewApi() {
     requestSponsorPermission: async () => true,
     setLocal: async (key, value) => { local[key] = value; },
     openYouTube: () => window.open('https://www.youtube.com/', '_blank'),
-    version: '1.4.0'
+    openLibrary: () => window.open('library.html', '_blank'),
+    openShortcuts: () => toast('Opens chrome://extensions/shortcuts'),
+    getCommands: async () => [
+      { name: '_execute_action', description: '', shortcut: '⌥⇧Y' },
+      { name: 'toggle-play', description: 'Play / pause the YouTube video', shortcut: '⌥⇧K' },
+      { name: 'seek-back', description: 'Back 10 seconds', shortcut: '⌥⇧J' },
+      { name: 'add-bookmark', description: 'Bookmark this moment in your notes', shortcut: '⌥⇧B' },
+      { name: 'seek-forward', description: 'Forward 10 seconds', shortcut: '' },
+      { name: 'speed-up', description: 'Faster (+0.25×)', shortcut: '' },
+      { name: 'speed-down', description: 'Slower (−0.25×)', shortcut: '' },
+      { name: 'next-chapter', description: 'Next chapter', shortcut: '' },
+      { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
+    ],
+    onLocalChange: () => {},
+    version: '1.5.0'
   };
 }
 
@@ -409,6 +492,7 @@ function renderProgress() {
   if (notes.draftTime === null) setText(el.noteStamp, formatTime(time));
   if (loop.a !== null && loop.b === null) renderLoopRegion();
   renderChapterProgress(time);
+  renderTranscriptProgress(time);
 }
 
 function animateProgress() {
@@ -444,6 +528,7 @@ function render(state) {
     video.id = state.videoId;
     loadNotes(video.id);
     loadChapters(video.id);
+    resetTranscript();
   }
   if (!isHeld('loop') && state.loop) applyLoop({ ...state.loop, repeat: !!state.repeat });
 
@@ -514,6 +599,7 @@ async function loadChapters(id, attempt = 0) {
     chapters.list = response.chapters;
     renderChapters();
     renderSeekMarks(true);
+    if (transcript.status === 'ready') renderTranscript();
   } else if (attempt < 3) {
     // Description-based chapters can appear a moment after the page loads.
     setTimeout(() => loadChapters(id, attempt + 1), 2500);
@@ -550,7 +636,7 @@ function renderChapters() {
   });
   el.chapterList.replaceChildren(fragment);
   el.chaptersEmpty.hidden = chapters.list.length > 0;
-  setText(el.chaptersCount, String(chapters.list.length));
+  setText(el.chaptersCount, chapters.list.length ? `–/${chapters.list.length}` : '0');
   el.chapterPrev.disabled = el.chapterNext.disabled = chapters.list.length === 0;
   chapters.index = -1;
   if (!chapters.list.length) {
@@ -570,6 +656,7 @@ function renderChapterProgress(time) {
     el.author.classList.toggle('now-chapter', !!current);
     setText(el.author, current ? current.title : video.author || 'YouTube');
     el.author.title = current ? `Chapter ${index + 1} of ${chapters.list.length}` : '';
+    setText(el.chaptersCount, `${index + 1}/${chapters.list.length}`);
     if (!el.views.chapters.hidden) scrollCurrentChapter();
   }
   const row = chapters.rows[index];
@@ -610,7 +697,7 @@ function loopChapter(i) {
 
 function renderSeekMarks(force = false) {
   const { duration } = clock;
-  const key = `${video.id}|${Math.round(duration)}|${chapters.list.length}|${skipSegments.length}`;
+  const key = `${video.id}|${Math.round(duration)}|${chapters.list.length}|${skipSegments.length}|${transcript.query}|${transcript.hits.length}`;
   if (!force && key === seekMarksKey) return;
   seekMarksKey = key;
   const fragment = document.createDocumentFragment();
@@ -629,8 +716,406 @@ function renderSeekMarks(force = false) {
       mark.style.width = `${((segment.end - segment.start) / duration) * 100}%`;
       fragment.append(mark);
     }
+    // Where the searched word is said, across the whole video.
+    for (const i of transcript.hits.slice(0, 300)) {
+      const hit = document.createElement('span');
+      hit.className = 'hit';
+      hit.style.left = `${(transcript.lines[i].start / duration) * 100}%`;
+      fragment.append(hit);
+    }
   }
   el.seekMarks.replaceChildren(fragment);
+}
+
+// ---------------------------------------------------------------------------
+// Contents tab: chapters / transcript
+// ---------------------------------------------------------------------------
+let contentsMode = 'chapters';
+
+function setContentsMode(mode, { focusSearch = false } = {}) {
+  contentsMode = mode === 'transcript' ? 'transcript' : 'chapters';
+  const isTranscript = contentsMode === 'transcript';
+  el.contentsModes.forEach((btn) => setPressed(btn, btn.dataset.contents === contentsMode));
+  el.paneChapters.hidden = isTranscript;
+  el.paneTranscript.hidden = !isTranscript;
+  el.chapterStepper.hidden = isTranscript;
+  el.transcriptLang.hidden = !isTranscript || transcript.tracks.length < 2;
+  try { localStorage.setItem('oneclickyt-contents', contentsMode); } catch { /* storage blocked */ }
+  if (isTranscript) {
+    if (transcript.status === 'idle' && video.id) loadTranscript();
+    transcript.follow = true;
+    el.transcriptNow.hidden = true;
+    requestAnimationFrame(() => scrollToLine(transcript.index, 'auto'));
+    if (focusSearch) el.transcriptSearch.focus();
+  } else {
+    scrollCurrentChapter();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Transcript: search, follow along, quote into notes, export
+// ---------------------------------------------------------------------------
+const transcript = {
+  videoId: null, status: 'idle', reason: '', tracks: [], track: -1, lines: [],
+  rows: [], index: -1, follow: true, query: '', hits: [], hit: -1, attempts: 0
+};
+
+const TRANSCRIPT_MESSAGES = {
+  none: 'This video has no captions, so there’s no transcript.',
+  blocked: 'YouTube didn’t load captions yet. Play the video for a moment, then try again.',
+  empty: 'The captions for this video came back empty.',
+  error: 'Couldn’t load the transcript.'
+};
+
+function savedTrack() {
+  try { return JSON.parse(localStorage.getItem('oneclickyt-transcript-lang')) || {}; } catch { return {}; }
+}
+
+function resetTranscript() {
+  Object.assign(transcript, {
+    videoId: null, status: 'idle', reason: '', tracks: [], track: -1, lines: [],
+    rows: [], index: -1, follow: true, query: '', hits: [], hit: -1, attempts: 0
+  });
+  el.transcriptSearch.value = '';
+  el.transcriptList.replaceChildren();
+  renderTranscriptState();
+  renderHits();
+  if (contentsMode === 'transcript' && !el.views.chapters.hidden) loadTranscript();
+}
+
+async function loadTranscript(wanted = savedTrack()) {
+  const id = video.id;
+  if (!id) return;
+  Object.assign(transcript, { videoId: id, status: 'loading', reason: '' });
+  renderTranscriptState();
+  let response = null;
+  try {
+    response = await api.send('getTranscript', { lang: wanted.lang, kind: wanted.kind });
+  } catch { /* tab busy */ }
+  if (transcript.videoId !== id) return;
+  // The player can be a moment behind a new video: try again shortly.
+  if (response?.reason === 'loading' && transcript.attempts < 4) {
+    transcript.attempts += 1;
+    setTimeout(() => { if (transcript.videoId === id) loadTranscript(wanted); }, 1500);
+    return;
+  }
+  transcript.tracks = response?.tracks || [];
+  transcript.track = response?.track ?? -1;
+  if (response?.ok) {
+    transcript.lines = response.lines;
+    transcript.status = 'ready';
+    renderTranscript();
+  } else {
+    transcript.lines = [];
+    transcript.status = 'error';
+    transcript.reason = response?.reason || 'error';
+    el.transcriptList.replaceChildren();
+  }
+  renderLangSelect();
+  renderTranscriptState();
+}
+
+function renderLangSelect() {
+  const { tracks, track } = transcript;
+  const options = tracks.map((t, i) => {
+    const option = document.createElement('option');
+    option.value = String(i);
+    option.textContent = t.name;
+    option.selected = i === track;
+    return option;
+  });
+  el.transcriptLang.replaceChildren(...options);
+  el.transcriptLang.hidden = contentsMode !== 'transcript' || tracks.length < 2;
+}
+
+function renderTranscriptState() {
+  const { status, reason } = transcript;
+  const ready = status === 'ready';
+  el.transcriptState.hidden = ready;
+  el.transcriptSkeleton.hidden = status !== 'loading' && status !== 'idle';
+  setText(el.transcriptStateText, status === 'error' ? TRANSCRIPT_MESSAGES[reason] || TRANSCRIPT_MESSAGES.error : 'Loading the transcript…');
+  el.transcriptRetry.hidden = !(status === 'error' && reason !== 'none');
+  el.transcriptSearch.disabled = !ready;
+  el.transcriptCopy.disabled = !ready;
+  el.transcriptDownload.disabled = !ready;
+  el.transcriptStamps.disabled = !ready;
+  if (!ready) el.transcriptNow.hidden = true;
+}
+
+function highlight(node, text, pattern) {
+  if (!pattern) {
+    node.textContent = text;
+    return;
+  }
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    const mark = document.createElement('mark');
+    mark.textContent = match[0];
+    parts.push(mark);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  node.replaceChildren(...parts);
+}
+
+const searchPattern = (query) =>
+  (query ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : null);
+
+function renderTranscript() {
+  const fragment = document.createDocumentFragment();
+  const pattern = searchPattern(transcript.query);
+  let c = 0;
+  transcript.rows = transcript.lines.map((line, i) => {
+    // Chapter headings sit between the lines, like sections in a book.
+    while (c < chapters.list.length && chapters.list[c].start <= line.start + 0.25) {
+      const heading = document.createElement('li');
+      heading.className = 'line-chapter';
+      heading.textContent = chapters.list[c].title || `Chapter ${c + 1}`;
+      fragment.append(heading);
+      c += 1;
+    }
+    const li = document.createElement('li');
+    li.className = 'line';
+    li.dataset.i = String(i);
+    const time = document.createElement('button');
+    time.type = 'button';
+    time.className = 'line-time';
+    time.textContent = formatTime(line.start);
+    time.setAttribute('aria-label', `Play from ${formatTime(line.start)}`);
+    const text = document.createElement('span');
+    text.className = 'line-text';
+    highlight(text, line.text, pattern);
+    const note = document.createElement('button');
+    note.type = 'button';
+    note.className = 'line-note';
+    note.title = 'Add this line to your notes';
+    note.setAttribute('aria-label', `Add the line at ${formatTime(line.start)} to notes`);
+    note.innerHTML = '<svg><use href="#i-quote"/></svg>';
+    li.append(time, text, note);
+    fragment.append(li);
+    return li;
+  });
+  el.transcriptList.replaceChildren(fragment);
+  transcript.index = -1;
+  renderTranscriptProgress(nowTime());
+  requestAnimationFrame(() => scrollToLine(transcript.index, 'auto'));
+}
+
+function lineIndexAt(time) {
+  const { lines } = transcript;
+  let lo = 0;
+  let hi = lines.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid].start <= time + 0.2) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}
+
+function scrollToLine(index, behavior = 'smooth') {
+  const row = transcript.rows[index];
+  if (!row || el.paneTranscript.hidden) return;
+  const list = el.transcriptList;
+  const top = row.offsetTop - list.offsetTop - list.clientHeight * 0.3;
+  list.scrollTo({ top: Math.max(0, top), behavior });
+}
+
+function renderTranscriptProgress(time) {
+  if (transcript.status !== 'ready') return;
+  const index = lineIndexAt(time);
+  if (index === transcript.index) return;
+  transcript.rows[transcript.index]?.classList.remove('current');
+  transcript.rows[index]?.classList.add('current');
+  transcript.index = index;
+  if (transcript.follow) scrollToLine(index);
+}
+
+// Scrolling the list yourself pauses follow-along until you ask for it back.
+function pauseFollow() {
+  if (transcript.status !== 'ready' || !transcript.follow) return;
+  transcript.follow = false;
+  el.transcriptNow.hidden = false;
+}
+
+function resumeFollow() {
+  transcript.follow = true;
+  el.transcriptNow.hidden = true;
+  scrollToLine(transcript.index);
+}
+
+function runSearch(query) {
+  const previous = transcript.hits;
+  transcript.query = query;
+  const pattern = searchPattern(query);
+  transcript.hits = pattern
+    ? transcript.lines.reduce((hits, line, i) => {
+      pattern.lastIndex = 0;
+      if (pattern.test(line.text)) hits.push(i);
+      return hits;
+    }, [])
+    : [];
+  // Re-highlight only the rows whose marks change.
+  for (const i of new Set([...previous, ...transcript.hits])) {
+    const text = transcript.rows[i]?.querySelector('.line-text');
+    if (text) highlight(text, transcript.lines[i].text, pattern);
+  }
+  transcript.rows[transcript.hits[transcript.hit]]?.classList.remove('hit-current');
+  transcript.hit = -1;
+  if (transcript.hits.length) {
+    // Start from the first match at or after the current moment.
+    const now = Math.max(0, transcript.index);
+    const next = transcript.hits.findIndex((i) => i >= now);
+    goToHit(next >= 0 ? next : 0);
+  }
+  renderHits();
+  renderSeekMarks(true);
+}
+
+function goToHit(n) {
+  const { hits } = transcript;
+  if (!hits.length) return;
+  transcript.rows[hits[transcript.hit]]?.classList.remove('hit-current');
+  transcript.hit = (n + hits.length) % hits.length;
+  const row = transcript.rows[hits[transcript.hit]];
+  row?.classList.add('hit-current');
+  pauseFollow();
+  scrollToLine(hits[transcript.hit]);
+  renderHits();
+}
+
+function renderHits() {
+  const { query, hits, hit } = transcript;
+  setText(el.transcriptHits, !query ? '' : hits.length ? `${hit + 1}/${hits.length}` : '0');
+  el.transcriptHits.classList.toggle('none', !!query && !hits.length);
+  el.hitPrev.disabled = el.hitNext.disabled = hits.length < 2;
+}
+
+function transcriptExport({ markdown }) {
+  const stamps = el.transcriptStamps.checked;
+  const track = transcript.tracks[transcript.track];
+  const out = markdown
+    ? [`# ${video.title || 'YouTube video'}`, '', `${video.author ? `${video.author} · ` : ''}https://youtu.be/${video.id}${track ? ` · ${track.name}` : ''}`, '']
+    : [];
+  let c = 0;
+  let paragraph = [];
+  const flush = () => {
+    if (paragraph.length) out.push(paragraph.join(' '), '');
+    paragraph = [];
+  };
+  transcript.lines.forEach((line) => {
+    while (c < chapters.list.length && chapters.list[c].start <= line.start + 0.25) {
+      flush();
+      const title = chapters.list[c].title || `Chapter ${c + 1}`;
+      out.push(markdown ? `## ${title}` : title.toUpperCase(), '');
+      c += 1;
+    }
+    if (stamps) {
+      const stamp = markdown ? `[${formatTime(line.start)}](${momentLink(line.start)})` : `[${formatTime(line.start)}]`;
+      out.push(`${stamp} ${line.text}`);
+    } else {
+      paragraph.push(line.text);
+      if (paragraph.length >= 6 && /[.?!]$/.test(line.text)) flush();
+    }
+  });
+  flush();
+  return `${out.join('\n').replace(/\n{3,}/g, '\n\n').trim()}\n`;
+}
+
+function downloadText(text, filename, type = 'text/markdown') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+const safeName = (name) => (name || 'video').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80);
+
+function bindTranscript() {
+  el.contentsModes.forEach((btn) => btn.addEventListener('click', () => setContentsMode(btn.dataset.contents)));
+
+  el.transcriptList.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const row = target?.closest('.line');
+    if (!row) return;
+    const line = transcript.lines[Number(row.dataset.i)];
+    if (target.closest('.line-note')) {
+      addNote(line.start, `“${line.text}”`);
+      toast(`Quoted into notes at ${formatTime(line.start)}`);
+      return;
+    }
+    seekTo(line.start);
+    transcript.follow = true;
+    el.transcriptNow.hidden = true;
+  });
+  ['wheel', 'touchmove'].forEach((type) =>
+    el.transcriptList.addEventListener(type, pauseFollow, { passive: true }));
+  el.transcriptList.addEventListener('keydown', (event) => {
+    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) pauseFollow();
+  });
+  el.transcriptNow.addEventListener('click', resumeFollow);
+
+  let searchTimer;
+  el.transcriptSearch.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => runSearch(el.transcriptSearch.value.trim()), 120);
+  });
+  el.transcriptSearch.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (el.transcriptSearch.value.trim() !== transcript.query) runSearch(el.transcriptSearch.value.trim());
+      else goToHit(transcript.hit + (event.shiftKey ? -1 : 1));
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      if (el.transcriptSearch.value) {
+        el.transcriptSearch.value = '';
+        runSearch('');
+        resumeFollow();
+      } else {
+        el.transcriptSearch.blur();
+      }
+    }
+  });
+  el.hitPrev.addEventListener('click', () => goToHit(transcript.hit - 1));
+  el.hitNext.addEventListener('click', () => goToHit(transcript.hit + 1));
+
+  el.transcriptLang.addEventListener('change', () => {
+    const track = transcript.tracks[Number(el.transcriptLang.value)];
+    if (!track) return;
+    try { localStorage.setItem('oneclickyt-transcript-lang', JSON.stringify({ lang: track.lang, kind: track.kind })); } catch { /* storage blocked */ }
+    el.transcriptSearch.value = '';
+    transcript.query = '';
+    transcript.hits = [];
+    loadTranscript({ lang: track.lang, kind: track.kind });
+  });
+  el.transcriptRetry.addEventListener('click', () => {
+    transcript.attempts = 0;
+    loadTranscript();
+  });
+
+  try { el.transcriptStamps.checked = localStorage.getItem('oneclickyt-transcript-stamps') !== 'false'; } catch { /* storage blocked */ }
+  el.transcriptStamps.addEventListener('change', () => {
+    try { localStorage.setItem('oneclickyt-transcript-stamps', String(el.transcriptStamps.checked)); } catch { /* storage blocked */ }
+  });
+  el.transcriptCopy.addEventListener('click', () =>
+    copyText(transcriptExport({ markdown: false }), `Transcript copied · ${transcript.lines.length} lines`));
+  el.transcriptDownload.addEventListener('click', () => {
+    downloadText(transcriptExport({ markdown: true }), `${safeName(video.title)} — transcript.md`);
+    toast('Transcript saved to Downloads');
+  });
+
+  let saved = 'chapters';
+  try { saved = localStorage.getItem('oneclickyt-contents') || 'chapters'; } catch { /* storage blocked */ }
+  setContentsMode(saved);
 }
 
 // ---------------------------------------------------------------------------
@@ -778,7 +1263,15 @@ function showView(name) {
   Object.entries(el.views).forEach(([key, view]) => { view.hidden = key !== name; });
   try { localStorage.setItem('oneclickyt-tab', name); } catch { /* storage blocked */ }
   if (name === 'smart') refreshSaved();
-  if (name === 'chapters') scrollCurrentChapter();
+  if (name === 'chapters') {
+    if (contentsMode === 'transcript' && transcript.status === 'idle' && video.id) loadTranscript();
+    if (contentsMode === 'transcript') requestAnimationFrame(() => scrollToLine(transcript.index, 'auto'));
+    else scrollCurrentChapter();
+    if (!el.contentsNew.hidden) {
+      el.contentsNew.hidden = true;
+      try { localStorage.setItem('oneclickyt-seen-transcript', '1'); } catch { /* storage blocked */ }
+    }
+  }
 }
 
 function bindTabs() {
@@ -793,6 +1286,7 @@ function bindTabs() {
       next.focus();
     });
   });
+  try { el.contentsNew.hidden = localStorage.getItem('oneclickyt-seen-transcript') === '1'; } catch { el.contentsNew.hidden = true; }
   let saved = 'controls';
   try { saved = localStorage.getItem('oneclickyt-tab') || 'controls'; } catch { /* storage blocked */ }
   showView(saved);
@@ -915,7 +1409,7 @@ function renderNotes() {
   const fragment = document.createDocumentFragment();
   for (const note of items) {
     const li = document.createElement('li');
-    li.className = 'note';
+    li.className = note.bookmark ? 'note bookmark' : 'note';
     const time = document.createElement('button');
     time.type = 'button';
     time.className = 'note-time';
@@ -974,14 +1468,20 @@ function endDraft() {
   notes.resumeAfter = false;
 }
 
+function addNote(t, text) {
+  if (!video.id) return;
+  notes.items.push({ id: crypto.randomUUID(), t: Math.floor(t), text });
+  saveNotes();
+  renderNotes();
+}
+
 function commitNote() {
   const text = el.noteInput.value.trim();
   if (!text || !video.id) return;
-  notes.items.push({ id: crypto.randomUUID(), t: notes.draftTime ?? Math.floor(nowTime()), text });
-  saveNotes();
-  renderNotes();
+  const t = notes.draftTime ?? Math.floor(nowTime());
+  addNote(t, text);
   el.noteInput.value = '';
-  toast(`Note pinned at ${formatTime(notes.draftTime ?? nowTime())}`);
+  toast(`Note pinned at ${formatTime(t)}`);
   endDraft();
 }
 
@@ -998,13 +1498,7 @@ function notesMarkdown() {
 }
 
 function downloadNotes() {
-  const name = (video.title || 'notes').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80);
-  const url = URL.createObjectURL(new Blob([notesMarkdown()], { type: 'text/markdown' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${name} — notes.md`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  downloadText(notesMarkdown(), `${safeName(video.title || 'notes')} — notes.md`);
   toast('Notes downloaded');
 }
 
@@ -1040,6 +1534,48 @@ function bindNotes() {
 
   el.notesCopy.addEventListener('click', () => copyText(notesMarkdown(), 'Notes copied as Markdown'));
   el.notesDownload.addEventListener('click', downloadNotes);
+  el.openLibrary.addEventListener('click', () => api.openLibrary());
+
+  // Bookmarks from the global shortcut, or edits in the library, show up live.
+  api.onLocalChange((changes) => {
+    const change = notes.key && changes[notes.key];
+    if (!change) return;
+    const items = change.newValue?.items || [];
+    if (JSON.stringify(items) === JSON.stringify(notes.items)) return;
+    notes.items = items;
+    renderNotes();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Global shortcuts (chrome.commands) listed in the shortcuts sheet
+// ---------------------------------------------------------------------------
+async function renderGlobalKeys() {
+  let commands = [];
+  try { commands = await api.getCommands(); } catch { /* not available */ }
+  const fragment = document.createDocumentFragment();
+  let unset = 0;
+  for (const command of commands) {
+    if (!command.shortcut) {
+      unset += 1;
+      continue;
+    }
+    const dt = document.createElement('dt');
+    // "Alt+Shift+K" on Windows/Linux, "⌥⇧K" on macOS.
+    const keys = command.shortcut.includes('+') ? command.shortcut.split('+') : [...command.shortcut];
+    for (const key of keys) {
+      const kbd = document.createElement('kbd');
+      kbd.textContent = key;
+      dt.append(kbd);
+    }
+    const dd = document.createElement('dd');
+    dd.textContent = command.name === '_execute_action' ? 'Open OneClickYT' : command.description;
+    fragment.append(dt, dd);
+  }
+  el.globalKeys.replaceChildren(fragment);
+  setText(el.globalKeysHint, unset
+    ? `These work even in another tab. ${unset} more (speed, chapters, forward) can be set under Change.`
+    : 'These work even while you’re in another tab.');
 }
 
 // ---------------------------------------------------------------------------
@@ -1248,11 +1784,15 @@ function bindControls(settings) {
     copyText(momentLink(t), `Link copied · starts at ${formatTime(t)}`);
   });
 
-  [[el.resumeSwitch, 'resume', 'Resume'], [el.channelSpeedSwitch, 'channelSpeed', 'Speed per channel']].forEach(([sw, key, label]) => {
-    setAttr(sw, 'aria-checked', String(!!settings[key]));
-    sw.addEventListener('click', () => {
+  [
+    [el.resumeSwitch, 'resume', 'Resume'],
+    [el.channelSpeedSwitch, 'channelSpeed', 'Speed per channel'],
+    [el.memorySwitch, 'videoMemory', 'Per-video memory']
+  ].forEach(([chip, key, label]) => {
+    setPressed(chip, settings[key]);
+    chip.addEventListener('click', () => {
       settings[key] = !settings[key];
-      setAttr(sw, 'aria-checked', String(settings[key]));
+      setPressed(chip, settings[key]);
       api.setSetting(key, settings[key]);
       toast(`${label} ${settings[key] ? 'on' : 'off'}`);
     });
@@ -1272,6 +1812,9 @@ function bindControls(settings) {
   bindNotes();
   bindFilters();
   bindSmart(settings);
+  bindTranscript();
+  renderGlobalKeys();
+  el.shortcutsEdit.addEventListener('click', () => api.openShortcuts());
 
   // Keyboard shortcuts, mirroring YouTube's own where they exist.
   const shortcuts = {
@@ -1284,6 +1827,10 @@ function bindControls(settings) {
     n: () => {
       showView('notes');
       el.noteInput.focus();
+    },
+    '/': () => {
+      showView('chapters');
+      setContentsMode('transcript', { focusSearch: true });
     },
     k: togglePlay,
     ' ': togglePlay,
@@ -1329,7 +1876,8 @@ async function poll() {
     api.getSettings({
       theme: 'system', skipAds: false, autoHD: false, resume: true, channelSpeed: false,
       focus: { recs: false, comments: false, shorts: false, endcards: false },
-      sponsorBlock: false, sbCategories: ['sponsor', 'selfpromo', 'interaction'], silenceSkip: false
+      sponsorBlock: false, sbCategories: ['sponsor', 'selfpromo', 'interaction'], silenceSkip: false,
+      videoMemory: true
     }),
     api.connect()
   ]);
