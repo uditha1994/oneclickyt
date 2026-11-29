@@ -18,7 +18,11 @@ if (!globalThis.__oneClickYTContent) {
     videoMemory: true,
     blockOn: true,
     blockButton: true,
-    blockRules: []
+    blockRules: [],
+    blockComments: true,
+    blockMinLength: 0, // seconds; suggestions shorter than this are hidden
+    blockMaxAge: 0, // days; suggestions older than this are hidden
+    focusSchedule: { on: false, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' }
   };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const isShorts = () => location.pathname.startsWith('/shorts/');
@@ -186,12 +190,15 @@ if (!globalThis.__oneClickYTContent) {
   `;
   (document.head || document.documentElement).appendChild(style);
 
+  // Focus mode, optionally only during a schedule (e.g. work hours). Re-checked every 30 s.
   function applyFocus() {
     const root = document.documentElement;
+    const active = globalThis.OneClickSchedule?.isActive(settings.focusSchedule) ?? true;
     for (const key of ['recs', 'comments', 'shorts', 'endcards']) {
-      root.toggleAttribute(`data-ocyt-${key}`, !!settings.focus?.[key]);
+      root.toggleAttribute(`data-ocyt-${key}`, active && !!settings.focus?.[key]);
     }
   }
+  setInterval(applyFocus, 30000);
 
   // In-player toast with one action (Undo, Start over…). A new toast waits for
   // the current one instead of replacing it, so no Undo is lost.
@@ -940,7 +947,7 @@ if (!globalThis.__oneClickYTContent) {
   const HOST_SELECTOR = 'ytd-rich-item-renderer, ytm-shorts-lockup-view-model-v2';
   const fold = (text) => (text || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
   const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const filterState = { matchers: [], signatures: new WeakMap(), version: 0, hiddenHere: new Map(), stats: { ids: new Set(), rules: {} } };
+  const filterState = { matchers: [], signatures: new WeakMap(), version: 0, hiddenHere: new Map(), stats: { ids: new Set(), rules: {}, comments: 0 } };
 
   function buildMatchers() {
     filterState.version += 1;
@@ -965,6 +972,39 @@ if (!globalThis.__oneClickYTContent) {
     try { return decodeURIComponent(raw).toLowerCase(); } catch { return raw.toLowerCase(); }
   }
 
+  // "12:34" or "1:02:03" → seconds.
+  function parseDuration(text) {
+    const value = (text || '').trim();
+    if (!/^(\d{1,2}:)?\d{1,2}:\d{2}$/.test(value)) return null;
+    return value.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  }
+
+  // "3w ago", "2 months ago", "Streamed 1 year ago" → days. English UI only.
+  const AGE_UNITS = [
+    [/^(mo|months?)$/, 30.4], [/^(y|yrs?|years?)$/, 365], [/^(w|wks?|weeks?)$/, 7], [/^(d|days?)$/, 1],
+    [/^(h|hrs?|hours?)$/, 1 / 24], [/^(m|mins?|minutes?)$/, 1 / 1440], [/^(s|secs?|seconds?)$/, 1 / 86400]
+  ];
+  function parseAge(text) {
+    const match = (text || '').match(/(\d+)\s*([a-z]+)\s+ago\b/i);
+    if (!match) return null;
+    const unit = AGE_UNITS.find(([pattern]) => pattern.test(match[2].toLowerCase()));
+    return unit ? Number(match[1]) * unit[1] : null;
+  }
+
+  function cardTiming(el) {
+    let duration = null;
+    for (const badge of el.querySelectorAll('yt-thumbnail-badge-view-model, badge-shape, ytd-thumbnail-overlay-time-status-renderer')) {
+      duration = parseDuration(badge.textContent);
+      if (duration !== null) break;
+    }
+    let ageDays = null;
+    for (const meta of el.querySelectorAll('[class*="MetadataText"], #metadata-line span, .inline-metadata-item')) {
+      ageDays = parseAge(meta.textContent);
+      if (ageDays !== null) break;
+    }
+    return { duration, ageDays };
+  }
+
   function cardInfo(el) {
     const link = el.querySelector('a[href^="/watch?v="], a[href^="/shorts/"]');
     const href = link?.getAttribute('href') || '';
@@ -975,7 +1015,18 @@ if (!globalThis.__oneClickYTContent) {
     const handle = decodeHandle(channelLink?.getAttribute('href'));
     const channelEl = el.querySelector('ytd-channel-name #text, ytd-channel-name a, [class*="MetadataRow"] [class*="MetadataText"], [class*="metadata-row"] [class*="metadata-text"]');
     const channel = (channelEl?.textContent || '').trim();
-    return { id, title, channel, handle, isShort: href.startsWith('/shorts/') };
+    return { id, title, channel, handle, isShort: href.startsWith('/shorts/'), ...cardTiming(el) };
+  }
+
+  // Length and age limits apply to suggestions (home feed and the watch sidebar), not to search.
+  const onSuggestions = () => location.pathname === '/' || location.pathname === '/watch' || location.pathname.startsWith('/feed/');
+  const LENGTH_RULE = { id: 'length' };
+  const AGE_RULE = { id: 'age' };
+  function timingHit(card) {
+    if (!onSuggestions()) return null;
+    if (settings.blockMinLength > 0 && card.duration !== null && card.duration < settings.blockMinLength) return { rule: LENGTH_RULE };
+    if (settings.blockMaxAge > 0 && card.ageDays !== null && card.ageDays > settings.blockMaxAge) return { rule: AGE_RULE };
+    return null;
   }
 
   // Pages you open on purpose (a channel, a playlist) are left alone.
@@ -983,7 +1034,8 @@ if (!globalThis.__oneClickYTContent) {
 
   function scanCards() {
     scanTimer = null;
-    const paused = filterPaused() || !filterState.matchers.length;
+    const hasTiming = settings.blockMinLength > 0 || settings.blockMaxAge > 0;
+    const paused = filterPaused() || (!filterState.matchers.length && !hasTiming);
     const seen = new Set();
     for (const el of document.querySelectorAll(CARD_SELECTOR)) {
       // Nested matches (a lockup inside a rich item) are handled by the outer card.
@@ -997,10 +1049,10 @@ if (!globalThis.__oneClickYTContent) {
       }
       const card = cardInfo(el);
       // YouTube recycles card elements: re-check whenever the content changes.
-      const signature = `${filterState.version}|${card.id}|${card.title}|${card.channel}|${card.handle}`;
+      const signature = `${filterState.version}|${card.id}|${card.title}|${card.channel}|${card.handle}|${card.duration}|${card.ageDays}|${location.pathname}`;
       if (filterState.signatures.get(host) === signature) continue;
       filterState.signatures.set(host, signature);
-      const hit = card.title || card.id ? filterState.matchers.find((m) => m.test(card)) : null;
+      const hit = (card.title || card.id ? filterState.matchers.find((m) => m.test(card)) : null) || timingHit(card);
       if (hit) {
         host.setAttribute('data-ocyt-hide', hit.rule.id);
         if (card.id && !filterState.stats.ids.has(card.id)) {
@@ -1011,6 +1063,37 @@ if (!globalThis.__oneClickYTContent) {
         host.removeAttribute('data-ocyt-hide');
       }
     }
+    scanComments();
+  }
+
+  // Comments: the same words hide a comment, and a channel rule with an @handle hides
+  // that person's comments. A matching top comment hides its whole thread.
+  function scanComments() {
+    const active = settings.blockComments && !filterPaused() && filterState.matchers.length > 0;
+    for (const comment of document.querySelectorAll('ytd-comment-view-model, ytd-comment-renderer')) {
+      const reply = !!comment.closest('ytd-comment-replies-renderer');
+      const host = reply ? comment : comment.closest('ytd-comment-thread-renderer') || comment;
+      if (!active) {
+        if (host.hasAttribute('data-ocyt-hide')) host.removeAttribute('data-ocyt-hide');
+        continue;
+      }
+      const author = comment.querySelector('#author-text');
+      const text = (comment.querySelector('#content-text')?.textContent || '').trim();
+      const handle = decodeHandle(author?.getAttribute('href'));
+      const signature = `${filterState.version}|c|${handle}|${text}`;
+      if (filterState.signatures.get(comment) === signature) continue;
+      filterState.signatures.set(comment, signature);
+      const probe = { id: '', title: text, channel: '', handle };
+      const hit = text || handle ? filterState.matchers.find((m) => m.rule.type !== 'video' && m.test(probe)) : null;
+      if (hit) {
+        host.setAttribute('data-ocyt-hide', hit.rule.id);
+        filterState.stats.comments += 1;
+        filterState.stats.rules[hit.rule.id] = (filterState.stats.rules[hit.rule.id] || 0) + 1;
+      } else if (host.hasAttribute('data-ocyt-hide')) {
+        // Only a thread's own top comment touches the thread; replies flag themselves.
+        host.removeAttribute('data-ocyt-hide');
+      }
+    }
   }
 
   let scanTimer = null;
@@ -1018,21 +1101,28 @@ if (!globalThis.__oneClickYTContent) {
   new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('yt-navigate-finish', scheduleScan);
 
-  const hiddenOnPage = () => document.querySelectorAll('[data-ocyt-hide]').length;
+  const hiddenOnPage = () => document.querySelectorAll('[data-ocyt-hide]:not(ytd-comment-thread-renderer, ytd-comment-view-model, ytd-comment-renderer)').length;
+  const hiddenComments = () => document.querySelectorAll('ytd-comment-thread-renderer[data-ocyt-hide], ytd-comment-replies-renderer [data-ocyt-hide]').length;
 
   // Daily count of hidden videos (each video once), and how often each rule matched.
   async function flushFilterStats() {
-    const { ids, rules } = filterState.stats;
-    if (!ids.size) return;
+    const { ids, rules, comments } = filterState.stats;
+    if (!ids.size && !comments) return;
     const count = ids.size;
     const perRule = { ...rules };
-    filterState.stats = { ids: new Set(), rules: {} };
+    filterState.stats = { ids: new Set(), rules: {}, comments: 0 };
     const { blockStats = {} } = await chrome.storage.local.get('blockStats');
     const fresh = blockStats.day !== today();
     const byRule = blockStats.byRule || {};
     for (const [rule, n] of Object.entries(perRule)) byRule[rule] = (byRule[rule] || 0) + n;
     await chrome.storage.local.set({
-      blockStats: { day: today(), today: (fresh ? 0 : blockStats.today || 0) + count, total: (blockStats.total || 0) + count, byRule }
+      blockStats: {
+        day: today(),
+        today: (fresh ? 0 : blockStats.today || 0) + count,
+        comments: (fresh ? 0 : blockStats.comments || 0) + comments,
+        total: (blockStats.total || 0) + count,
+        byRule
+      }
     });
   }
   setInterval(flushFilterStats, 10000);
@@ -1495,7 +1585,9 @@ if (!globalThis.__oneClickYTContent) {
       segments: segments.map(({ start, end, category }) => ({ start, end, category })),
       filters: { ...filters },
       hiddenHere: hiddenOnPage(),
+      commentsHidden: hiddenComments(),
       peek: document.documentElement.hasAttribute('data-ocyt-peek'),
+      focusActive: globalThis.OneClickSchedule?.isActive(settings.focusSchedule) ?? true,
       channel: { ...watchChannel(), name: watchChannel().name || player.author || '' }
     };
   }
@@ -1519,7 +1611,8 @@ if (!globalThis.__oneClickYTContent) {
       if (key in settings) settings[key] = newValue ?? settings[key];
     }
     if (changes.focus) applyFocus();
-    if (changes.blockRules || changes.blockOn) {
+    if (changes.focusSchedule) applyFocus();
+    if (changes.blockRules || changes.blockOn || changes.blockComments || changes.blockMinLength || changes.blockMaxAge) {
       buildMatchers();
       scanCards();
     }

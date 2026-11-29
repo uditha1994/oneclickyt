@@ -34,6 +34,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Notes on every computer | TubeNotes (account), Notion | **v1.6** |
 | Block channels / keywords | BlockTube, Channel Blocker | **v1.7** |
 | Side panel workspace | YT SideNotes | **v1.7** |
+| Hide by length / age, filter comments | BlockTube, Unhook | **v1.8** |
+| Focus on a schedule | Unhook (paid), LeechBlock | **v1.8** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -101,10 +103,20 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 3. **Clip links** — YouTube's embed `start` / `end` parameters, so a shared link plays only the clip.
 4. **Side panel** — the whole remote in `chrome.sidePanel`, following the active tab, with full-height transcript and notes.
 
+## v1.8 — built now (Smarter filters)
+1. **Hide suggestions by length or age** on Home and the watch sidebar (not search): read from the thumbnail's duration
+   badge and the "3w ago" line. English YouTube UI for age.
+2. **Comment filter** with the same rules: words hide comments, `@channel` rules hide that person's comments; a matching
+   top comment hides its thread.
+3. **Focus schedule**: focus mode only on chosen days and hours (presets, custom times, overnight windows), shared logic
+   in `schedule.js`, re-checked every 30 s.
+
 ## Next
-- **Hide by length or age**: e.g. hide videos under 60 s or older than a year from the home feed.
-- **Filter comments** with the same word list.
-- **Schedules for focus mode**: hide recommendations during work hours only.
+- **Hide watched videos** from Home and the sidebar (the red progress bar on the thumbnail), with a "half-watched" option.
+- **Playlist planner**: total length of a playlist and how long it takes at your speed, with "finish by" pacing.
+- **Daily watch-time goal**: a gentle reminder in the player when today's time passes the goal.
 
 ## Later
-- AI summaries, sync notes to Notion/Obsidian, playlist duration calculator.
+- **AI summary and questions** from the transcript (needs an API key or a local model).
+- **Notion / Obsidian sync** for notes and clips.
+- **Positive filter**: highlight (not just hide) videos matching words you care about.

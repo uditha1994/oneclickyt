@@ -50,7 +50,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Skip silences** (opt-in): fast-forwards quiet parts of lectures and talks
 - **Remember**: resume long videos where you left off (with a "Start over" button in the player), your speed per channel,
   and each video's picture settings and loop points (restored with a one-click Reset / Clear in the player)
-- **Focus mode**: hide suggestions, comments, Shorts and end-screen cards
+- **Focus mode**: hide suggestions, comments, Shorts and end-screen cards — always, or only on a **schedule**
+  (presets for work hours, school hours and evenings, or pick your own days and times; overnight windows work too)
 
 Works on regular videos and **Shorts**, with a light / dark / system theme.
 See [ROADMAP.md](ROADMAP.md) for the research behind these features and what's next.
@@ -63,6 +64,9 @@ Take unwanted content off your YouTube completely: home feed, search results, th
 - **Manage everything** from the ⊘ button at the top of the popup: type a word or phrase, an `@handle`, or paste a
   channel or video link. Each rule shows how many videos it has hidden, and the popup shows how many were hidden today
   and on the current page. One click hides the channel you're watching
+- **Hide suggestions by length or age** on Home and next to videos: e.g. nothing under 1 minute, nothing older than a year
+  (search results are left alone, so you can still find old videos on purpose)
+- **Comments too**: the same words hide comments, and an `@channel` rule hides that person's comments
 - **Peek** outlines what's hidden on the page without changing any rules; **pause** turns hiding off for a while
 - Words match whole words in any language, so *AI* doesn't hide "tr**ai**ning". Rules sync to your other computers
   through Chrome. Channel pages and playlists you open yourself are never filtered
@@ -135,6 +139,7 @@ scripts/library.js     Notes library: search, edit, export, backup and restore
 scripts/content.js     Isolated content script: message router, volume boost, skipping, memory, shortcuts
 scripts/page-bridge.js MAIN-world script that talks to YouTube's player API (chapters, transcripts)
 scripts/background.js  Service worker: menus, SponsorBlock lookups, global shortcuts, notes sync
+scripts/schedule.js    Focus schedule logic, shared by the content script and the popup
 ```
 
 ### Previewing the popup UI

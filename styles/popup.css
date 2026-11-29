@@ -742,3 +742,25 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 :root[data-panel] .views { flex: 1; height: auto; min-height: 0; }
 :root[data-panel] .empty { flex: 1; justify-content: center; }
 :root[data-panel] #panel-btn { display: none; }
+
+/* ---------- Length / age / comments, focus schedule ---------- */
+.block-more {
+  display: grid; grid-template-columns: 1fr; gap: 6px; align-items: center;
+  padding: 8px 10px; border-radius: 10px; background: var(--surface-2);
+}
+.block-more h3 { grid-column: 1 / -1; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.block-more > label:not(.check) { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 550; }
+.block-more .mini-select { width: 110px; background: var(--surface); }
+.block-more .check.wide { grid-column: 1 / -1; font-size: 11.5px; }
+
+.schedule-sheet { inset: auto 12px 60px; }
+.schedule-sheet:popover-open { display: flex; }
+.schedule-status { margin-top: -4px; font-size: 12.5px; color: var(--muted); }
+.schedule-status b { color: var(--text); }
+.day-chips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.schedule-sheet.off .day-chips, .schedule-sheet.off .time-row { opacity: .45; }
+.time-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.time-row label { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 10px; border-radius: 9px; font-size: 12px; font-weight: 550; background: var(--surface-2); }
+.time-row input { font: 600 12.5px var(--mono); color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 3px 6px; color-scheme: inherit; }
+#schedule-open[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); }
+#focus-chips.scheduled-off { opacity: .5; }
