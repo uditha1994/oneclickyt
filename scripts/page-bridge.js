@@ -95,6 +95,12 @@
 
   const textOf = (value) => value?.simpleText || (value?.runs || []).map((r) => r.text).join('') || '';
 
+  // Languages YouTube can machine-translate captions into (for the dual-language transcript).
+  function translationLanguages(p) {
+    const list = p?.getPlayerResponse?.()?.captions?.playerCaptionsTracklistRenderer?.translationLanguages || [];
+    return list.map((l) => ({ lang: l.languageCode, name: textOf(l.languageName) || l.languageCode }));
+  }
+
   function captionTracks(p, videoId) {
     const response = p?.getPlayerResponse?.();
     if (!response || response.videoDetails?.videoId !== videoId) return null;
@@ -145,12 +151,14 @@
     return captionUrls.get(videoId) || null;
   }
 
-  async function fetchTrack(signed, track) {
+  async function fetchTrack(signed, track, tlang = '') {
     const url = new URL(signed);
     url.searchParams.set('lang', track.lang);
     if (track.kind) url.searchParams.set('kind', track.kind);
     else url.searchParams.delete('kind');
-    url.searchParams.delete('tlang');
+    // tlang asks YouTube to machine-translate the track into another language.
+    if (tlang) url.searchParams.set('tlang', tlang);
+    else url.searchParams.delete('tlang');
     url.searchParams.set('fmt', 'json3');
     const response = await fetch(url, { credentials: 'include' });
     const text = response.ok ? await response.text() : '';
@@ -190,7 +198,7 @@
       if (!signed) return { ok: false, reason: 'blocked', tracks, track: index };
       try {
         const lines = await fetchTrack(signed, track);
-        if (lines?.length) return { ok: true, videoId, tracks, track: index, lines };
+        if (lines?.length) return { ok: true, videoId, tracks, track: index, lines, translations: translationLanguages(p) };
       } catch { /* fall through to a fresh signature */ }
       captionUrls.delete(videoId); // stale signature: ask the player for a new one
     }
@@ -259,6 +267,23 @@
 
     getTranscript(videoId, wanted) {
       return getTranscript(videoId, wanted);
+    },
+
+    // A second language for the same video: another caption track, or a machine translation.
+    async getSecondTrack(videoId, second) {
+      const p = player();
+      const tracks = captionTracks(p, videoId);
+      if (!tracks?.length) return { ok: false, reason: 'none' };
+      const own = second.translateFrom ? null : tracks.find((t) => t.lang === second.lang && t.kind === (second.kind || ''));
+      const base = own || tracks[preferredTrack(p, tracks, second.translateFrom)];
+      const signed = await signedCaptionUrl(p, videoId, base);
+      if (!signed) return { ok: false, reason: 'blocked' };
+      try {
+        const lines = await fetchTrack(signed, base, own ? '' : second.lang);
+        return lines?.length ? { ok: true, lines } : { ok: false, reason: 'empty' };
+      } catch {
+        return { ok: false, reason: 'error' };
+      }
     },
 
     seekTo(seconds) {
