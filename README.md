@@ -24,10 +24,14 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 ### 📑 Contents: chapters & transcript
 - **Chapters**: every chapter in one list, with the current one highlighted; click to jump, or loop a chapter in one click.
   Step through them with `,` and `.`; the current chapter shows in the now-playing strip. Chapters come from YouTube
-  itself, or from timestamps in the description
+  itself, or from timestamps in the description. **No chapters?** One click makes them from the transcript (pauses and
+  topic changes), titled with each part's key words — a rough guide you can remove
 - **Transcript**: the full transcript with chapter headings, following along as the video plays. Click any line to jump there
 - **Search** (`/`): matches are highlighted in the text *and* marked on the seek bar, so you see where a word is said
   across the whole video; `Enter` steps through them
+- **Two languages at once**: pick a second language and it appears under every line (and after every paragraph in
+  reading mode) — another caption track, or YouTube's own translation into 150+ languages, Sinhala and Tamil included.
+  Copying the transcript keeps both
 - **Reading mode** (`R`): the transcript as calm paragraphs with chapter headings, following the video. Select any words
   and press **Save quote** to keep them as a note with their exact time range
 - **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
@@ -46,7 +50,7 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
   Notion. The library can save any video as a page too
 - **Spaced review**: your notes and clips come back like flashcards — a day after you write them, then 3, 7, 16 and
   35 days later. Review up to 20 a day in the library (keys `1` Again, `2` Got it, `3` Done with it); the popup's
-  Library button shows how many are due
+  Library button shows how many are due. **Quiz me** hides one key word in each note until you press `Space`
 - **Notes library**: every note from every video on one page. Search across all of them, edit in place, filter to
   bookmarks or clips, export everything as one Markdown file, and back up / restore your notes as JSON
 - **Sync** (opt-in, from the library): notes follow you to other computers signed in to the same Chrome profile.
