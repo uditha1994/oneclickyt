@@ -123,6 +123,18 @@ const el = {
   goalBars: $('#goal-bars'),
   goalSelect: $('#goal-select'),
   goalActions: $$('[data-goal-action]'),
+  reportTrend: $('#report-trend'),
+  reportChannels: $('#report-channels'),
+  reportTopics: $('#report-topics'),
+  exportSheet: $('#export-sheet'),
+  exportFormats: $$('[data-export-format]'),
+  exportParts: $$('[data-export-part]'),
+  exportNotesCount: $('#export-notes-count'),
+  exportClipsCount: $('#export-clips-count'),
+  exportChaptersCount: $('#export-chapters-count'),
+  exportPreview: $('#export-preview'),
+  exportCopy: $('#export-copy'),
+  exportDownload: $('#export-download'),
   focusChipsGroup: $('#focus-chips'),
   scheduleOpen: $('#schedule-open'),
   scheduleSheet: $('#schedule-sheet'),
@@ -316,11 +328,19 @@ function createPreviewApi() {
       { id: 'r1', type: 'channel', value: '@clickbaitdaily', name: 'Clickbait Daily' },
       { id: 'r2', type: 'keyword', value: 'reaction' },
       { id: 'r3', type: 'keyword', value: 'prank' },
-      { id: 'r4', type: 'video', value: 'dQw4w9WgXcQ', name: 'Never Gonna Give You Up' }
+      { id: 'r4', type: 'video', value: 'dQw4w9WgXcQ', name: 'Never Gonna Give You Up' },
+      { id: 'r5', type: 'highlight', value: 'design systems', name: 'design systems' },
+      { id: 'r6', type: 'highlight', value: '@3blue1brown', name: '3Blue1Brown' }
     ]
   };
   const dayKey = (offset) => { const d = new Date(); d.setDate(d.getDate() - offset); return d.toLocaleDateString('en-CA'); };
   const local = {
+    watchLog: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [dayKey(d), { videos: {
+      [`a${d}`]: { s: 1500 + d * 120, t: 'Designing calm interfaces — motion and rhythm', c: 'Studio Notes' },
+      [`b${d}`]: { s: 900 + (d % 3) * 400, t: 'But what is a neural network? Deep learning', c: '3Blue1Brown' },
+      [`c${d}`]: { s: d % 2 ? 1200 : 300, t: 'Design systems in practice: tokens and components', c: 'Figma' },
+      [`d${d}`]: { s: 420, t: 'Lo-fi beats to study to', c: 'Lofi Girl' }
+    } }])),
     watchTime: { days: { [dayKey(6)]: 2900, [dayKey(5)]: 5400, [dayKey(4)]: 1800, [dayKey(3)]: 4300, [dayKey(2)]: 3700, [dayKey(1)]: 6100, [dayKey(0)]: 2520 } },
     blockStats: { day: new Date().toLocaleDateString('en-CA'), today: 37, total: 412, byRule: { r1: 140, r2: 251, r3: 21 } },
     timeSaved: {
@@ -350,7 +370,7 @@ function createPreviewApi() {
     segments: [{ start: 600, end: 655, category: 'sponsor' }, { start: 1590, end: 1645, category: 'outro' }],
     filters: { brightness: 1, contrast: 1, saturate: 1, mirror: false },
     hiddenHere: 6, peek: false, channel: { handle: '@studionotes', name: 'Studio Notes' },
-    watchedToday: 2520, hasPlaylist: mode !== 'noplaylist'
+    watchedToday: 2520, hasPlaylist: mode !== 'noplaylist', markedHere: 3
   };
   const previewPlaylist = {
     id: 'PLpreview', title: 'Design systems, start to finish', total: 14, position: 4,
@@ -483,7 +503,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.9.0'
+    version: '1.10.0'
   };
 }
 
@@ -1514,7 +1534,7 @@ setInterval(() => {
 // ---------------------------------------------------------------------------
 // Daily watch time and goal
 // ---------------------------------------------------------------------------
-const goal = { settings: null, today: 0, days: {} };
+const goal = { settings: null, today: 0, days: {}, log: {} };
 const RING_SMALL = 2 * Math.PI * 7.5;
 const RING_BIG = 2 * Math.PI * 27;
 
@@ -1569,13 +1589,97 @@ function renderGoalSheet() {
     bars.push(line);
   }
   el.goalBars.replaceChildren(...bars);
-  setText(el.goalWeek, `This week ${formatSpan(days.reduce((sum, d) => sum + d.seconds, 0))}`);
+  const weekTotal = days.reduce((sum, d) => sum + d.seconds, 0);
+  setText(el.goalWeek, `This week ${formatSpan(weekTotal)}`);
+  renderReport(weekTotal);
+}
+
+// ---- Weekly report: channels and topics, from OneClickYT's own watch log -------------------
+const REPORT_STOP = new Set(('a an and are as at be but by for from how i in into is it its my of on or the this to was what ' +
+  'when why with you your vs part official video full new best top episode ep ft feat').split(' '));
+
+function renderReport(weekTotal) {
+  // Last week (the 7 days before these) for the trend line.
+  let lastWeek = 0;
+  for (let i = 7; i < 14; i += 1) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    lastWeek += goal.days[d.toLocaleDateString('en-CA')] || 0;
+  }
+  let trend = '';
+  if (lastWeek > 60 && weekTotal > 0) {
+    const change = Math.round(((weekTotal - lastWeek) / lastWeek) * 100);
+    trend = change === 0 ? 'About the same as last week.'
+      : `<b class="${change > 0 ? 'up' : 'down'}">${change > 0 ? '▲' : '▼'} ${Math.abs(change)}%</b> vs last week (${formatSpan(lastWeek)})`;
+  } else if (weekTotal > 0) {
+    trend = `About <b>${formatSpan(weekTotal / 7)}</b> a day on average.`;
+  }
+  if (el.reportTrend.innerHTML !== trend) el.reportTrend.innerHTML = trend; // numbers only
+
+  const channels = new Map();
+  const topics = new Map();
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    for (const entry of Object.values(goal.log[d.toLocaleDateString('en-CA')]?.videos || {})) {
+      const name = entry.c || 'Unknown channel';
+      channels.set(name, (channels.get(name) || 0) + entry.s);
+      const words = new Set(fold(entry.t).split(/[^\p{L}\p{M}\p{N}']+/u)
+        .filter((w) => w && !REPORT_STOP.has(w) && !/^\d+$/.test(w) && (w.length >= 3 || /[^\x00-\x7f]/.test(w))));
+      for (const word of words) {
+        const topic = topics.get(word) || { seconds: 0, titles: new Set() };
+        topic.seconds += entry.s;
+        topic.titles.add(entry.t);
+        topics.set(word, topic);
+      }
+    }
+  }
+  const topChannels = [...channels].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const max = topChannels[0]?.[1] || 1;
+  if (!topChannels.length) {
+    const empty = document.createElement('li');
+    empty.className = 'report-empty';
+    empty.textContent = 'Watch a few videos and your top channels show up here.';
+    el.reportChannels.replaceChildren(empty);
+  } else {
+    el.reportChannels.replaceChildren(...topChannels.map(([name, seconds]) => {
+      const li = document.createElement('li');
+      li.style.setProperty('--w', `${Math.max(6, (seconds / max) * 100)}%`);
+      const label = document.createElement('span');
+      label.textContent = name;
+      const time = document.createElement('b');
+      time.textContent = formatSpan(seconds);
+      li.append(label, time);
+      return li;
+    }));
+  }
+  // Words shared by several videos are real topics; from a one-off title, keep only its first word.
+  const usedTitles = new Set();
+  const topTopics = [];
+  for (const [word, topic] of [...topics].sort((a, b) => b[1].titles.size - a[1].titles.size || b[1].seconds - a[1].seconds)) {
+    if (topTopics.length >= 8) break;
+    if (topic.titles.size === 1) {
+      const [title] = topic.titles;
+      if (usedTitles.has(title)) continue;
+      usedTitles.add(title);
+    }
+    topTopics.push([word, topic.seconds]);
+  }
+  el.reportTopics.replaceChildren(...topTopics.map(([word, seconds]) => {
+    const chip = document.createElement('span');
+    chip.textContent = word;
+    const time = document.createElement('b');
+    time.textContent = formatSpan(seconds);
+    chip.append(time);
+    return chip;
+  }));
 }
 
 async function refreshWatchHistory() {
   await api.send('flushWatchTime').catch(() => {});
-  const stored = (await api.getLocal('watchTime')) || {};
-  goal.days = stored.days || {};
+  const [stored, log] = await Promise.all([api.getLocal('watchTime'), api.getLocal('watchLog')]);
+  goal.days = stored?.days || {};
+  goal.log = log || {};
   const todayKey = new Date().toLocaleDateString('en-CA');
   goal.today = Math.max(goal.today, goal.days[todayKey] || 0);
   renderWatchToday();
@@ -1765,6 +1869,7 @@ function parseBlockInput(raw, type) {
     } catch { /* not a URL */ }
     return null;
   }
+  if (type === 'highlight') return { type: 'highlight', value: text.startsWith('@') ? text.toLowerCase() : text.slice(0, 80), name: text };
   if (text.startsWith('@')) return { type: 'channel', value: text.toLowerCase(), name: text };
   if (type === 'channel') return { type: 'channel', value: text, name: text };
   return { type: 'keyword', value: text.slice(0, 80) };
@@ -1789,7 +1894,8 @@ function addBlockRule(rule) {
 function removeBlockRule(id) {
   const rule = block.settings.blockRules.find((r) => r.id === id);
   saveBlockRules(block.settings.blockRules.filter((r) => r.id !== id));
-  if (rule) toast(`Showing ${rule.type === 'keyword' ? `“${rule.value}”` : rule.name || rule.value} again`);
+  if (rule?.type === 'highlight') toast(`No longer highlighting ${rule.name || rule.value}`);
+  else if (rule) toast(`Showing ${rule.type === 'keyword' ? `“${rule.value}”` : rule.name || rule.value} again`);
 }
 
 const channelBlocked = (channel) => block.settings.blockRules.some((r) => r.type === 'channel'
@@ -1797,6 +1903,7 @@ const channelBlocked = (channel) => block.settings.blockRules.some((r) => r.type
 
 function renderBlockLive(state) {
   block.page = state.hiddenHere || 0;
+  block.marked = state.markedHere || 0;
   block.peek = !!state.peek;
   block.channel = state.hasVideo && state.channel?.name ? state.channel : null;
   if (el.blockSheet.matches(':popover-open')) renderBlockHeader();
@@ -1812,6 +1919,7 @@ function renderBlockHeader() {
   else {
     parts.push(today ? `<b>${today}</b> hidden today` : 'Nothing hidden today');
     if (block.page) parts.push(`<b>${block.page}</b> on this page`);
+    if (block.marked) parts.push(`<b>★ ${block.marked}</b> highlighted`);
     if (block.byRule.comments) parts.push(`<b>${block.byRule.comments}</b> comment${block.byRule.comments === 1 ? '' : 's'}`);
   }
   // Numbers only, built from our own state: safe to set as HTML.
@@ -1830,6 +1938,7 @@ function renderBlock() {
   el.blockCount.hidden = count === 0;
   setText(el.blockCount, String(count));
   const groups = [
+    ['highlight', '★ Highlighted'],
     ['channel', 'Channels'],
     ['keyword', 'Words & phrases'],
     ['video', 'Single videos']
@@ -1839,7 +1948,7 @@ function renderBlock() {
     const list = rules.filter((r) => r.type === type);
     if (!list.length) continue;
     const group = document.createElement('section');
-    group.className = 'block-group';
+    group.className = `block-group ${type}`;
     const h3 = document.createElement('h3');
     h3.textContent = `${label} · ${list.length}`;
     const chips = document.createElement('div');
@@ -1849,6 +1958,7 @@ function renderBlock() {
       chip.className = 'block-chip';
       const text = document.createElement('span');
       text.textContent = rule.type === 'keyword' ? rule.value : rule.name || rule.value;
+      if (rule.type === 'highlight') text.title = 'Highlighted, not hidden';
       text.title = rule.type === 'channel' && rule.value !== rule.name ? `${rule.name} (${rule.value})` : text.textContent;
       chip.append(text);
       const hits = block.byRule[rule.id];
@@ -1886,7 +1996,8 @@ async function refreshBlockStats() {
 function setBlockType(type) {
   block.type = type;
   el.blockTypes.forEach((btn) => setPressed(btn, btn.dataset.blockType === type));
-  el.blockInput.placeholder = type === 'channel' ? 'Channel name, @handle or channel link' : 'A word, @channel, or a YouTube link';
+  el.blockInput.placeholder = type === 'channel' ? 'Channel name, @handle or channel link'
+    : type === 'highlight' ? 'A word or @channel to highlight' : 'A word, @channel, or a YouTube link';
 }
 
 function bindBlock(settings) {
@@ -1914,7 +2025,7 @@ function bindBlock(settings) {
     el.blockAdd.disabled = !el.blockInput.value.trim();
     // Typing @ means a channel; deleting it goes back to a word.
     const at = el.blockInput.value.startsWith('@');
-    if (at && block.type !== 'channel') {
+    if (at && block.type === 'keyword') {
       setBlockType('channel');
       block.autoChannel = true;
     } else if (!at && block.autoChannel) {
@@ -1936,8 +2047,9 @@ function bindBlock(settings) {
       setBlockType('keyword');
       block.autoChannel = false;
     }
-    toast(rule.type === 'keyword' ? `Hiding videos about “${rule.value}”`
-      : rule.type === 'channel' ? `Hiding ${rule.name}` : 'Hiding that video');
+    toast(rule.type === 'highlight' ? `Highlighting ${rule.name}`
+      : rule.type === 'keyword' ? `Hiding videos about “${rule.value}”`
+        : rule.type === 'channel' ? `Hiding ${rule.name}` : 'Hiding that video');
   });
   el.blockChannel.addEventListener('click', () => {
     const channel = block.channel;
@@ -2281,7 +2393,7 @@ function renderNotes() {
   setText(el.tabNotesCount, String(count));
   el.tabNotesCount.hidden = count === 0;
   el.notesCopy.disabled = count === 0;
-  el.notesDownload.disabled = count === 0;
+  el.notesDownload.disabled = false; // exports chapters and the transcript too
 }
 
 async function setPaused(value) {
@@ -2407,9 +2519,97 @@ function notesMarkdown() {
   ].join('\n');
 }
 
-function downloadNotes() {
-  downloadText(notesMarkdown(), `${safeName(video.title || 'notes')} — notes.md`);
-  toast('Notes downloaded');
+// ---- Export one video as a Markdown page (Obsidian properties, or plain) -------------------
+const exportState = { format: 'obsidian' };
+
+function videoPageMarkdown({ format, parts, transcriptLines }) {
+  const obsidian = format === 'obsidian';
+  const link = `https://www.youtube.com/watch?v=${video.id}`;
+  const quote = (text) => `"${String(text || '').replace(/"/g, '\\"')}"`;
+  const out = [];
+  if (obsidian) {
+    out.push('---', `title: ${quote(video.title)}`, `channel: ${quote(video.author)}`, `url: ${link}`,
+      `duration: ${quote(formatTime(clock.duration))}`, `saved: ${new Date().toLocaleDateString('en-CA')}`,
+      'tags: [youtube]', '---', '');
+  }
+  out.push(`# ${video.title || 'YouTube video'}`, '',
+    `[▶ Watch on YouTube](https://youtu.be/${video.id})${video.author ? ` · ${video.author}` : ''}${clock.duration ? ` · ${formatTime(clock.duration)}` : ''}`, '');
+  const items = [...notes.items].sort((x, y) => x.t - y.t);
+  const plain = items.filter((n) => !n.end);
+  const clips = items.filter((n) => n.end);
+  if (parts.chapters && chapters.list.length) {
+    out.push('## Chapters', '', ...chapters.list.map((c) => `- [${formatTime(c.start)}](${momentLink(c.start)}) ${c.title}`), '');
+  }
+  if (parts.notes && plain.length) {
+    out.push('## Notes', '', ...plain.map((n) =>
+      `- [${formatTime(n.t)}](${momentLink(n.t)}) ${n.bookmark ? '★ ' : ''}${n.text.replace(/\n/g, '\n  ')}`), '');
+  }
+  if (parts.clips && clips.length) {
+    out.push('## Clips', '', ...clips.map((n) =>
+      `- [${formatRange(n.t, n.end)}](${momentLink(n.t)}) ${n.text.replace(/\n/g, ' ')} · [play clip](${clipLink(n)})`), '');
+  }
+  if (parts.transcript && transcriptLines?.length) {
+    const lines = [];
+    let c = 0;
+    for (const line of transcriptLines) {
+      while (c < chapters.list.length && chapters.list[c].start <= line.start + 0.25) {
+        lines.push('', `**${chapters.list[c].title || `Chapter ${c + 1}`}**`, '');
+        c += 1;
+      }
+      lines.push(`[${formatTime(line.start)}](${momentLink(line.start)}) ${line.text}`);
+    }
+    if (obsidian) {
+      // A collapsed callout keeps long transcripts out of the way.
+      out.push('> [!quote]- Transcript', ...lines.map((l) => (l ? `> ${l}` : '>')), '');
+    } else {
+      out.push('## Transcript', ...lines, '');
+    }
+  }
+  return `${out.join('\n').replace(/\n{3,}/g, '\n\n').trim()}\n`;
+}
+
+function exportParts() {
+  return Object.fromEntries(el.exportParts.map((box) => [box.dataset.exportPart, box.checked]));
+}
+
+async function exportTranscriptLines() {
+  if (!exportParts().transcript) return null;
+  if (transcript.status === 'ready' && transcript.videoId === video.id) return transcript.lines;
+  try {
+    const response = await api.send('getTranscript', savedTrack());
+    return response?.ok ? response.lines : null;
+  } catch {
+    return null;
+  }
+}
+
+async function renderExportPreview() {
+  const lines = await exportTranscriptLines();
+  const text = videoPageMarkdown({ format: exportState.format, parts: exportParts(), transcriptLines: lines });
+  el.exportPreview.textContent = text.length > 4000 ? `${text.slice(0, 4000)}\n…` : text;
+  return text;
+}
+
+function bindExport() {
+  el.exportSheet.addEventListener('toggle', (event) => {
+    if (event.newState !== 'open') return;
+    setText(el.exportNotesCount, String(notes.items.filter((n) => !n.end).length));
+    setText(el.exportClipsCount, String(notes.items.filter((n) => n.end).length));
+    setText(el.exportChaptersCount, String(chapters.list.length));
+    renderExportPreview();
+  });
+  el.exportFormats.forEach((btn) => btn.addEventListener('click', () => {
+    exportState.format = btn.dataset.exportFormat;
+    el.exportFormats.forEach((b) => setPressed(b, b === btn));
+    renderExportPreview();
+  }));
+  el.exportParts.forEach((box) => box.addEventListener('change', renderExportPreview));
+  el.exportCopy.addEventListener('click', async () => copyText(await renderExportPreview(), 'Page copied as Markdown'));
+  el.exportDownload.addEventListener('click', async () => {
+    const text = await renderExportPreview();
+    downloadText(text, `${safeName(video.title || 'video')}.md`);
+    toast('Saved to Downloads — drop it into your vault or Notion');
+  });
 }
 
 function bindNotes() {
@@ -2450,7 +2650,7 @@ function bindNotes() {
   });
 
   el.notesCopy.addEventListener('click', () => copyText(notesMarkdown(), 'Notes copied as Markdown'));
-  el.notesDownload.addEventListener('click', downloadNotes);
+  bindExport();
   el.openLibrary.addEventListener('click', () => api.openLibrary());
   el.clipsPlay.addEventListener('click', toggleReel);
 
