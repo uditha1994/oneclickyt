@@ -104,6 +104,18 @@ const el = {
   blockEmpty: $('#block-empty'),
   blockButton: $('#block-button'),
   blockPeek: $('#block-peek'),
+  blockLength: $('#block-length'),
+  blockAge: $('#block-age'),
+  blockComments: $('#block-comments'),
+  focusChipsGroup: $('#focus-chips'),
+  scheduleOpen: $('#schedule-open'),
+  scheduleSheet: $('#schedule-sheet'),
+  scheduleSwitch: $('#schedule-switch'),
+  scheduleStatus: $('#schedule-status'),
+  schedulePresets: $$('[data-preset]'),
+  scheduleDays: $$('[data-day]'),
+  scheduleFrom: $('#schedule-from'),
+  scheduleTo: $('#schedule-to'),
   noteCompose: $('.note-compose'),
   selBar: $('#transcript-selbar'),
   selInfo: $('#sel-info'),
@@ -214,7 +226,7 @@ function createExtensionApi() {
         // Tab was open before the extension loaded: inject the scripts now.
         try {
           await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['scripts/page-bridge.js'], world: 'MAIN' });
-          await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['scripts/content.js'] });
+          await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['scripts/schedule.js', 'scripts/content.js'] });
           await send('ping');
         } catch {
           return 'unreachable';
@@ -440,7 +452,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.7.0'
+    version: '1.8.0'
   };
 }
 
@@ -1500,6 +1512,7 @@ function renderBlockHeader() {
   else {
     parts.push(today ? `<b>${today}</b> hidden today` : 'Nothing hidden today');
     if (block.page) parts.push(`<b>${block.page}</b> on this page`);
+    if (block.byRule.comments) parts.push(`<b>${block.byRule.comments}</b> comment${block.byRule.comments === 1 ? '' : 's'}`);
   }
   // Numbers only, built from our own state: safe to set as HTML.
   const html = parts.join(' · ');
@@ -1566,7 +1579,7 @@ async function refreshBlockStats() {
   await api.send('flushFilterStats').catch(() => {});
   const stats = (await api.getLocal('blockStats')) || {};
   const isToday = stats.day === new Date().toLocaleDateString('en-CA');
-  block.byRule = { ...(stats.byRule || {}), today: isToday ? stats.today || 0 : 0 };
+  block.byRule = { ...(stats.byRule || {}), today: isToday ? stats.today || 0 : 0, comments: isToday ? stats.comments || 0 : 0 };
   renderBlock();
 }
 
@@ -1637,6 +1650,25 @@ function bindBlock(settings) {
     settings.blockButton = el.blockButton.checked;
     api.setSetting('blockButton', settings.blockButton);
   });
+
+  // Suggestions by length and age, and comments.
+  el.blockLength.value = String(settings.blockMinLength || 0);
+  el.blockAge.value = String(settings.blockMaxAge || 0);
+  el.blockComments.checked = settings.blockComments !== false;
+  el.blockLength.addEventListener('change', () => {
+    settings.blockMinLength = Number(el.blockLength.value);
+    api.setSetting('blockMinLength', settings.blockMinLength);
+    toast(settings.blockMinLength ? `Hiding suggestions under ${el.blockLength.selectedOptions[0].text}` : 'Showing suggestions of any length');
+  });
+  el.blockAge.addEventListener('change', () => {
+    settings.blockMaxAge = Number(el.blockAge.value);
+    api.setSetting('blockMaxAge', settings.blockMaxAge);
+    toast(settings.blockMaxAge ? `Hiding suggestions older than ${el.blockAge.selectedOptions[0].text}` : 'Showing suggestions of any age');
+  });
+  el.blockComments.addEventListener('change', () => {
+    settings.blockComments = el.blockComments.checked;
+    api.setSetting('blockComments', settings.blockComments);
+  });
   el.blockPeek.addEventListener('click', async () => {
     const next = !block.peek;
     const response = await command('setPeek', { value: next }, 'Open a YouTube page to peek');
@@ -1645,6 +1677,85 @@ function bindBlock(settings) {
     setPressed(el.blockPeek, block.peek);
     toast(block.peek ? 'Hidden videos are outlined on the page' : 'Peek off');
   });
+}
+
+// ---------------------------------------------------------------------------
+// Focus schedule (logic shared with the content script in schedule.js)
+// ---------------------------------------------------------------------------
+const PRESETS = {
+  work: { days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' },
+  study: { days: [1, 2, 3, 4, 5], from: '08:00', to: '15:00' },
+  evening: { days: [0, 1, 2, 3, 4, 5, 6], from: '18:00', to: '23:00' }
+};
+
+function describeChange(date) {
+  if (!date) return '';
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return sameDay ? time : `${date.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+}
+
+function renderSchedule(settings) {
+  const schedule = settings.focusSchedule;
+  const { isActive, nextChange } = globalThis.OneClickSchedule;
+  const active = isActive(schedule);
+  setAttr(el.scheduleSwitch, 'aria-checked', String(!!schedule.on));
+  el.scheduleSheet.classList.toggle('off', !schedule.on);
+  setPressed(el.scheduleOpen, schedule.on);
+  el.scheduleDays.forEach((chip) => setPressed(chip, schedule.days.includes(Number(chip.dataset.day))));
+  el.schedulePresets.forEach((chip) => {
+    const preset = PRESETS[chip.dataset.preset];
+    setPressed(chip, schedule.on && preset.from === schedule.from && preset.to === schedule.to
+      && preset.days.length === schedule.days.length && preset.days.every((d) => schedule.days.includes(d)));
+  });
+  if (el.scheduleFrom.value !== schedule.from) el.scheduleFrom.value = schedule.from;
+  if (el.scheduleTo.value !== schedule.to) el.scheduleTo.value = schedule.to;
+
+  const change = describeChange(nextChange(schedule));
+  let html = 'Off — focus mode applies all the time.';
+  if (schedule.on && !schedule.days.length) html = 'Pick at least one day.';
+  else if (schedule.on) html = active ? `<b>On now</b>${change ? ` · until ${change}` : ''}` : `<b>Paused now</b>${change ? ` · starts ${change}` : ''}`;
+  // Built only from our own labels and times.
+  if (el.scheduleStatus.innerHTML !== html) el.scheduleStatus.innerHTML = html;
+  el.focusChipsGroup.classList.toggle('scheduled-off', !active);
+  el.focusChipsGroup.title = active ? '' : `Focus mode is paused until ${change}`;
+  el.scheduleOpen.title = schedule.on
+    ? `Focus schedule: ${schedule.from}–${schedule.to} (${active ? 'on now' : 'paused now'})`
+    : 'Focus only during certain hours';
+}
+
+function bindSchedule(settings) {
+  settings.focusSchedule = { ...PRESETS.work, on: false, ...settings.focusSchedule };
+  const save = () => {
+    api.setSetting('focusSchedule', settings.focusSchedule);
+    renderSchedule(settings);
+  };
+  el.scheduleSwitch.addEventListener('click', () => {
+    settings.focusSchedule = { ...settings.focusSchedule, on: !settings.focusSchedule.on };
+    save();
+    toast(settings.focusSchedule.on ? 'Focus mode now follows your schedule' : 'Focus mode applies all the time');
+  });
+  el.schedulePresets.forEach((chip) => chip.addEventListener('click', () => {
+    settings.focusSchedule = { ...PRESETS[chip.dataset.preset], on: true };
+    save();
+    toast(`Focus schedule: ${chip.title}`);
+  }));
+  el.scheduleDays.forEach((chip) => chip.addEventListener('click', () => {
+    const day = Number(chip.dataset.day);
+    const days = settings.focusSchedule.days.includes(day)
+      ? settings.focusSchedule.days.filter((d) => d !== day)
+      : [...settings.focusSchedule.days, day];
+    settings.focusSchedule = { ...settings.focusSchedule, days, on: true };
+    save();
+  }));
+  [el.scheduleFrom, el.scheduleTo].forEach((input) => input.addEventListener('change', () => {
+    if (!input.value) return;
+    settings.focusSchedule = { ...settings.focusSchedule, [input === el.scheduleFrom ? 'from' : 'to']: input.value, on: true };
+    save();
+  }));
+  el.scheduleSheet.addEventListener('toggle', (event) => { if (event.newState === 'open') renderSchedule(settings); });
+  renderSchedule(settings);
+  setInterval(() => renderSchedule(settings), 30000);
 }
 
 // ---------------------------------------------------------------------------
@@ -2381,7 +2492,9 @@ async function poll() {
       theme: 'system', skipAds: false, autoHD: false, resume: true, channelSpeed: false,
       focus: { recs: false, comments: false, shorts: false, endcards: false },
       sponsorBlock: false, sbCategories: ['sponsor', 'selfpromo', 'interaction'], silenceSkip: false,
-      videoMemory: true, blockOn: true, blockButton: true, blockRules: []
+      videoMemory: true, blockOn: true, blockButton: true, blockRules: [],
+      blockComments: true, blockMinLength: 0, blockMaxAge: 0,
+      focusSchedule: { on: false, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' }
     }),
     api.connect()
   ]);
@@ -2394,6 +2507,7 @@ async function poll() {
   bindTabs();
   bindControls(settings);
   bindBlock(settings);
+  bindSchedule(settings);
 
   const showConnection = (result) => {
     if (result === 'not-youtube') showIdle('Open any YouTube video and your controls appear here.');

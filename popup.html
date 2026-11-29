@@ -49,6 +49,7 @@
     <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-panel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/><path d="M16.5 8h2M16.5 11h2" stroke-linecap="round"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="i-books" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="M16.6 5.2l3.6-.9 3 15.6-3.6.9z"/></symbol>
   </svg>
 
@@ -120,6 +121,23 @@
         <button type="submit" class="tool-btn add-btn" id="block-add" disabled>Add</button>
       </form>
 
+      <div class="block-more" role="group" aria-labelledby="block-more-label">
+        <h3 id="block-more-label">Suggestions on Home and next to videos</h3>
+        <label>Hide videos shorter than
+          <select class="mini-select" id="block-length">
+            <option value="0">Off</option><option value="60">1 min</option><option value="180">3 min</option>
+            <option value="300">5 min</option><option value="600">10 min</option><option value="1200">20 min</option>
+          </select>
+        </label>
+        <label>Hide videos older than
+          <select class="mini-select" id="block-age">
+            <option value="0">Off</option><option value="30">1 month</option><option value="90">3 months</option>
+            <option value="180">6 months</option><option value="365">1 year</option><option value="730">2 years</option><option value="1825">5 years</option>
+          </select>
+        </label>
+        <label class="check wide"><input type="checkbox" id="block-comments" checked> Also hide comments with these words or from these @channels</label>
+      </div>
+
       <div class="block-groups" id="block-groups"></div>
       <p class="note-empty block-empty" id="block-empty">Nothing hidden yet. Add a word or channel above, or hover any video on YouTube and click <svg><use href="#i-block"/></svg> to hide its channel or topic.</p>
 
@@ -127,6 +145,34 @@
         <label class="check"><input type="checkbox" id="block-button"> Quick-hide button on thumbnails</label>
         <button type="button" class="seg-btn" id="block-peek" aria-pressed="false" title="Show hidden videos on this page, outlined, without removing any rules"><svg><use href="#i-eye"/></svg>Peek</button>
       </div>
+    </div>
+
+    <!-- Focus schedule -->
+    <div class="sheet schedule-sheet" id="schedule-sheet" popover aria-labelledby="schedule-title">
+      <div class="sheet-head">
+        <h2 id="schedule-title">Focus schedule</h2>
+        <button type="button" class="switch" role="switch" id="schedule-switch" aria-checked="false" aria-label="Use a focus schedule"></button>
+      </div>
+      <p class="schedule-status" id="schedule-status">Focus mode applies all the time.</p>
+      <div class="chips three" role="group" aria-label="Presets">
+        <button type="button" class="chip text" data-preset="work" title="Monday to Friday, 9:00 to 17:00">Work 9–5</button>
+        <button type="button" class="chip text" data-preset="study" title="Monday to Friday, 8:00 to 15:00">School 8–3</button>
+        <button type="button" class="chip text" data-preset="evening" title="Every day, 18:00 to 23:00">Evenings</button>
+      </div>
+      <div class="day-chips" id="schedule-days" role="group" aria-label="Days">
+        <button type="button" class="chip text" data-day="1" title="Monday">M</button>
+        <button type="button" class="chip text" data-day="2" title="Tuesday">T</button>
+        <button type="button" class="chip text" data-day="3" title="Wednesday">W</button>
+        <button type="button" class="chip text" data-day="4" title="Thursday">T</button>
+        <button type="button" class="chip text" data-day="5" title="Friday">F</button>
+        <button type="button" class="chip text" data-day="6" title="Saturday">S</button>
+        <button type="button" class="chip text" data-day="0" title="Sunday">S</button>
+      </div>
+      <div class="time-row">
+        <label>From <input type="time" id="schedule-from" value="09:00"></label>
+        <label>To <input type="time" id="schedule-to" value="17:00"></label>
+      </div>
+      <p class="keys-hint">Inside these hours, focus mode hides what you picked (suggestions, comments, Shorts, end cards). Outside them, YouTube is back to normal. Your Hidden list always applies.</p>
     </div>
 
     <!-- Shown when the active tab isn't a YouTube video -->
@@ -394,9 +440,12 @@
         <section class="panel" aria-labelledby="focus-label">
           <div class="panel-head">
             <h2 id="focus-label">Focus mode · hide</h2>
+            <div class="head-actions">
+            <button type="button" class="step-btn" id="schedule-open" popovertarget="schedule-sheet" aria-label="Focus schedule" title="Focus only during certain hours"><svg><use href="#i-clock"/></svg></button>
             <button type="button" class="step-btn wide" id="block-open" popovertarget="block-sheet" title="Hide channels, topics and videos from your YouTube"><svg><use href="#i-block"/></svg>Hidden<em class="mini-count" id="block-count" hidden>0</em></button>
+            </div>
           </div>
-          <div class="chips four" role="group" aria-labelledby="focus-label">
+          <div class="chips four" id="focus-chips" role="group" aria-labelledby="focus-label">
             <button type="button" class="chip text" data-focus="recs">Suggestions</button>
             <button type="button" class="chip text" data-focus="comments">Comments</button>
             <button type="button" class="chip text" data-focus="shorts">Shorts</button>
@@ -418,6 +467,7 @@
     <div class="toast" id="toast" role="status" aria-live="polite" popover="manual"></div>
   </div>
 
+  <script src="scripts/schedule.js"></script>
   <script src="scripts/popup.js"></script>
 </body>
 </html>
