@@ -5,7 +5,7 @@ A browser extension to **control YouTube video quality, speed, and more with one
 ---
 
 ## ✨ Features
-The popup has five tabs. The now-playing strip and seek bar (with chapter dividers and skip segments) stay on top of all of them.
+The popup has five tabs. The now-playing strip and seek bar (with chapter dividers, skip segments and search matches) stay on top of all of them.
 
 ### 🎛 Controls
 - **Now playing**: title, channel and a smooth seek bar (click, drag or hover to preview the time)
@@ -19,15 +19,22 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Capture & share**: copy the current frame straight into slides or docs, save it as PNG, or copy a link that starts at this exact moment
 - **Picture**: brightness, contrast and colour for dark or washed-out recordings, plus mirror
 
-### 📑 Chapters
-- Every chapter in one list, with the current one highlighted; click to jump, or loop a chapter in one click
-- Step through chapters with `,` and `.`; the current chapter shows in the now-playing strip
-- Chapters come from YouTube itself, or from timestamps in the description
+### 📑 Contents: chapters & transcript
+- **Chapters**: every chapter in one list, with the current one highlighted; click to jump, or loop a chapter in one click.
+  Step through them with `,` and `.`; the current chapter shows in the now-playing strip. Chapters come from YouTube
+  itself, or from timestamps in the description
+- **Transcript**: the full transcript with chapter headings, following along as the video plays. Click any line to jump there
+- **Search** (`/`): matches are highlighted in the text *and* marked on the seek bar, so you see where a word is said
+  across the whole video; `Enter` steps through them
+- **Quote into notes**: one click adds a transcript line to your notes at its timestamp
+- **Export**: copy the transcript, or save it as Markdown with clickable timestamps; any caption language the video has
 
 ### 📝 Notes
 - Each note is pinned to the moment you **start typing**, and the video can pause while you type
 - Click a note's time to jump back; notes are saved per video on your device
 - Export as **Markdown** (copy or download .md) with clickable `youtu.be/…?t=` links, ready for Notion, Obsidian or Docs
+- **Notes library**: every note from every video on one page. Search across all of them, edit in place, filter to
+  bookmarks, export everything as one Markdown file, and back up / restore your notes as JSON
 
 ### ⚡ Smart
 - **Time saved**: how much time speed, silence skipping, sponsor skipping and ad skipping saved you, in total and today
@@ -35,7 +42,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
   [SponsorBlock](https://sponsor.ajay.app) community, with an **Undo** in the player. Only a short hash of the
   video ID is sent, and Chrome asks for permission the first time you turn it on
 - **Skip silences** (opt-in): fast-forwards quiet parts of lectures and talks
-- **Smart memory**: resume long videos where you left off (with a "Start over" button in the player), and remember your speed per channel
+- **Remember**: resume long videos where you left off (with a "Start over" button in the player), your speed per channel,
+  and each video's picture settings and loop points (restored with a one-click Reset / Clear in the player)
 - **Focus mode**: hide suggestions, comments, Shorts and end-screen cards
 
 Works on regular videos and **Shorts**, with a light / dark / system theme.
@@ -54,7 +62,22 @@ Press `?` in the popup to see them all.
 | `S` | Copy the current frame |
 | `,` / `.` | Previous / next chapter |
 | `N` | New note |
+| `/` | Search the transcript |
 | `T` / `I` | Theater mode / mini player |
+
+### 🌐 Shortcuts anywhere in Chrome
+These work without opening the popup, even while you're in another tab (say, writing notes in Notion): they go to the
+YouTube tab you used last, with a short confirmation in the player and on the toolbar icon.
+
+| Default | Action |
+|---------|--------|
+| `Alt+Shift+K` | Play / pause |
+| `Alt+Shift+J` | Back 10 seconds |
+| `Alt+Shift+B` | Bookmark this moment (saved to your notes, with the chapter name) |
+| `Alt+Shift+Y` | Open OneClickYT |
+
+Forward 10 seconds, faster / slower and next / previous chapter can be given keys at `chrome://extensions/shortcuts`
+(or right-click the toolbar icon → *Keyboard shortcuts…*).
 
 ---
 
@@ -76,19 +99,24 @@ Press `?` in the popup to see them all.
 
 ## 🏗 Project Structure
 ```
-manifest.json          Extension manifest (MV3, Chrome 123+)
+manifest.json          Extension manifest (MV3, Chrome 123+) with the global shortcuts
 popup.html             Popup markup with an inline SVG icon sprite
-styles/popup.css       Theme tokens (light-dark()) and component styles
+library.html           Notes library page
+styles/tokens.css      Theme tokens (light-dark()), shared by the popup and the library
+styles/popup.css       Popup component styles
+styles/library.css     Notes library styles
 styles/animations.css  Entrance and state animations, reduced-motion support
-scripts/popup.js       Popup controller: polls tab state, sends commands
-scripts/content.js     Isolated content script: message router, volume boost, skip ads, auto HD
-scripts/page-bridge.js MAIN-world script that talks to YouTube's player API
-scripts/background.js  Service worker: right-click Picture-in-Picture
+scripts/popup.js       Popup controller: polls tab state, sends commands, transcript and notes
+scripts/library.js     Notes library: search, edit, export, backup and restore
+scripts/content.js     Isolated content script: message router, volume boost, skipping, memory, shortcuts
+scripts/page-bridge.js MAIN-world script that talks to YouTube's player API (chapters, transcripts)
+scripts/background.js  Service worker: menus, SponsorBlock lookups, routing global shortcuts
 ```
 
 ### Previewing the popup UI
 Open `popup.html` from a local web server (for example `python3 -m http.server`) to see the UI with mock data.
-Add `?state=idle` to preview the "no video" screen, or `?state=nohome` for a YouTube page without a video.
+Add `?state=idle` to preview the "no video" screen, `?state=nohome` for a YouTube page without a video,
+`?state=nochapters` or `?state=notranscript` for videos without them. `library.html` opens with sample notes the same way.
 
 ---
 
