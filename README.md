@@ -16,7 +16,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 
 ### 🧰 Tools (for professionals)
 - **Loop**: Off / A–B / whole video. Set A and B at the current moment; the loop region is drawn on the seek bar
-- **Clips**: save the A–B range as a named clip (`C`). Clips live with your notes; click one to play it on loop
+- **Clips**: save the A–B range as a named clip (`C`). Clips live with your notes; click one to play it on loop,
+  press **Play clips** to watch all of a video's clips back to back, or copy a link that plays only that clip
 - **Capture & share**: copy the current frame straight into slides or docs, save it as PNG, or copy a link that starts at this exact moment
 - **Picture**: brightness, contrast and colour for dark or washed-out recordings, plus mirror
 
@@ -53,6 +54,22 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 
 Works on regular videos and **Shorts**, with a light / dark / system theme.
 See [ROADMAP.md](ROADMAP.md) for the research behind these features and what's next.
+
+### 🚫 Hide from YouTube
+Take unwanted content off your YouTube completely: home feed, search results, the sidebar next to a video and Shorts.
+- **Hide a channel, a topic or a single video.** Hover any video and click the ⊘ button on its thumbnail:
+  hide the channel everywhere, just that video, or pick words from its title (e.g. *prank*, *reaction*) to hide every
+  video about them. Every action has an **Undo**
+- **Manage everything** from the ⊘ button at the top of the popup: type a word or phrase, an `@handle`, or paste a
+  channel or video link. Each rule shows how many videos it has hidden, and the popup shows how many were hidden today
+  and on the current page. One click hides the channel you're watching
+- **Peek** outlines what's hidden on the page without changing any rules; **pause** turns hiding off for a while
+- Words match whole words in any language, so *AI* doesn't hide "tr**ai**ning". Rules sync to your other computers
+  through Chrome. Channel pages and playlists you open yourself are never filtered
+
+### 🪟 Side panel
+Open OneClickYT in Chrome's side panel (button at the top of the popup). It stays open next to the video, follows the
+tab you switch to, and gives the transcript and notes the full height of the window.
 
 ### ⌨️ Popup shortcuts
 Press `?` in the popup to see them all.
