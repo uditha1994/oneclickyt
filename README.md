@@ -39,6 +39,9 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - Each note is pinned to the moment you **start typing**, and the video can pause while you type
 - Click a note's time to jump back; notes are saved per video on your device
 - Export as **Markdown** (copy or download .md) with clickable `youtu.be/…?t=` links, ready for Notion, Obsidian or Docs
+- **Export a whole video as one page**: notes, clips (with play-only-this-clip links), chapters and the transcript in a
+  single Markdown file. The Obsidian format adds properties and a collapsible transcript; the plain format is ready for
+  Notion. The library can save any video as a page too
 - **Notes library**: every note from every video on one page. Search across all of them, edit in place, filter to
   bookmarks or clips, export everything as one Markdown file, and back up / restore your notes as JSON
 - **Sync** (opt-in, from the library): notes follow you to other computers signed in to the same Chrome profile.
@@ -49,6 +52,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Time saved**: how much time speed, silence skipping, sponsor skipping and ad skipping saved you, in total and today
 - **Watch time and a daily goal**: a ring shows today's watching against your goal, with the last 7 days as bars.
   When you reach it, a gentle reminder appears in the player (or the video pauses, if you prefer), then every 30 minutes
+- **Weekly report** (same sheet): your top channels and the topics you watched about this week, and how the week
+  compares with the one before. Built from your own watch time, on your computer
 - **Skip sponsors & filler** (opt-in): sponsor, promo, intro, outro and reminder segments from the
   [SponsorBlock](https://sponsor.ajay.app) community, with an **Undo** in the player. Only a short hash of the
   video ID is sent, and Chrome asks for permission the first time you turn it on
@@ -61,7 +66,7 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 Works on regular videos and **Shorts**, with a light / dark / system theme.
 See [ROADMAP.md](ROADMAP.md) for the research behind these features and what's next.
 
-### 🚫 Hide from YouTube
+### 🚫 Hide or ★ highlight on YouTube
 Take unwanted content off your YouTube completely: home feed, search results, the sidebar next to a video and Shorts.
 - **Hide a channel, a topic or a single video.** Hover any video and click the ⊘ button on its thumbnail:
   hide the channel everywhere, just that video, or pick words from its title (e.g. *prank*, *reaction*) to hide every
@@ -71,6 +76,8 @@ Take unwanted content off your YouTube completely: home feed, search results, th
   and on the current page. One click hides the channel you're watching
 - **Hide suggestions by length or age** on Home and next to videos: e.g. nothing under 1 minute, nothing older than a year
   (search results are left alone, so you can still find old videos on purpose)
+- **★ Highlight instead of hiding**: words or `@channels` you care about get a yellow ring and a label on the
+  thumbnail, everywhere you browse. Add them from the ★ option in the popup, or "Highlight this channel" in the ⊘ menu
 - **Hide videos you've watched** (or half-watched) from suggestions — from YouTube's red progress bar when you're signed in,
   and from OneClickYT's own record of what you've played in this browser
 - **Comments too**: the same words hide comments, and an `@channel` rule hides that person's comments
