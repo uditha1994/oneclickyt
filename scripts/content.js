@@ -15,7 +15,10 @@ if (!globalThis.__oneClickYTContent) {
     sponsorBlock: false,
     sbCategories: ['sponsor', 'selfpromo', 'interaction'],
     silenceSkip: false,
-    videoMemory: true
+    videoMemory: true,
+    blockOn: true,
+    blockButton: true,
+    blockRules: []
   };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const isShorts = () => location.pathname.startsWith('/shorts/');
@@ -114,6 +117,69 @@ if (!globalThis.__oneClickYTContent) {
       transition: opacity .2s, scale .2s;
     }
     .oneclickyt-osd[hidden] { display: block !important; opacity: 0; scale: .94; }
+
+    /* Content filter: hidden cards, the peek view, and the quick-hide button + menu. */
+    html:not([data-ocyt-peek]) [data-ocyt-hide] { display: none !important; }
+    html[data-ocyt-peek] [data-ocyt-hide] { opacity: .35; outline: 2px dashed #ff3b3f; outline-offset: -2px; border-radius: 12px; }
+    .ocyt-qh {
+      position: fixed; z-index: 2300; display: grid; place-items: center;
+      width: 30px; height: 30px; border-radius: 9px; border: 0; cursor: pointer;
+      color: #fff; background: rgb(15 15 18 / .78); backdrop-filter: blur(6px);
+      box-shadow: 0 4px 14px rgb(0 0 0 / .35); opacity: 0; scale: .9;
+      transition: opacity .15s, scale .15s, background .15s; pointer-events: none;
+    }
+    .ocyt-qh.show { opacity: 1; scale: 1; pointer-events: auto; }
+    .ocyt-qh:hover { background: #ff3b3f; }
+    .ocyt-qh svg { width: 16px; height: 16px; }
+    .ocyt-menu {
+      position: fixed; z-index: 2301; box-sizing: border-box; width: min(300px, calc(100vw - 24px)); padding: 12px; border-radius: 14px;
+      font: 400 13px/1.4 Roboto, system-ui, sans-serif; color: #f3f3f5;
+      background: rgb(21 21 26 / .97); border: 1px solid #2a2a33; backdrop-filter: blur(10px);
+      box-shadow: 0 18px 44px rgb(0 0 0 / .5); animation: ocyt-pop .16s ease-out;
+    }
+    @keyframes ocyt-pop { from { opacity: 0; translate: 0 -4px; } }
+    .ocyt-menu *, .ocyt-menu *::before { box-sizing: border-box; }
+    .ocyt-menu h4 { margin: 0 0 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #9696a3; }
+    .ocyt-menu h4 + h4, .ocyt-menu .ocyt-row + h4 { margin-top: 12px; }
+    .ocyt-menu .ocyt-row { display: flex; flex-direction: column; gap: 4px; }
+    .ocyt-menu button.ocyt-opt {
+      display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 9px;
+      font: 500 13px/1.3 Roboto, system-ui, sans-serif; color: inherit; text-align: left; cursor: pointer; background: #1d1d24;
+    }
+    .ocyt-menu button.ocyt-opt:hover { background: #2a2a33; }
+    .ocyt-menu button.ocyt-opt b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ocyt-menu button.ocyt-opt small { margin-left: auto; color: #9696a3; font-size: 11px; white-space: nowrap; }
+    .ocyt-menu .ocyt-words { display: flex; flex-wrap: wrap; gap: 6px; }
+    .ocyt-menu .ocyt-word {
+      padding: 5px 10px; border-radius: 999px; border: 1px solid #2a2a33; cursor: pointer;
+      font: 500 12px/1.2 Roboto, system-ui, sans-serif; color: #f3f3f5; background: none;
+    }
+    .ocyt-menu .ocyt-word:hover { border-color: #9696a3; }
+    .ocyt-menu .ocyt-word[aria-pressed="true"] { color: #fff; border-color: transparent; background: #ff3b3f; }
+    .ocyt-menu .ocyt-add { display: flex; gap: 6px; margin-top: 8px; }
+    .ocyt-menu input {
+      flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid #2a2a33; outline: 0;
+      font: 400 13px Roboto, system-ui, sans-serif; color: inherit; background: #0c0c0f;
+    }
+    .ocyt-menu input:focus { border-color: #ff3b3f; }
+    .ocyt-menu .ocyt-go {
+      height: 32px; padding: 0 12px; border: 0; border-radius: 9px; cursor: pointer;
+      font: 600 12.5px Roboto, system-ui, sans-serif; color: #fff; background: #ff3b3f;
+    }
+    .ocyt-menu .ocyt-go:disabled { opacity: .4; cursor: default; }
+    .ocyt-menu .ocyt-foot { margin-top: 10px; font-size: 11px; color: #6b6873; }
+    .ocyt-page-toast {
+      position: fixed; left: 50%; bottom: 28px; z-index: 2302; translate: -50% 0;
+      display: flex; align-items: center; gap: 12px; padding: 9px 9px 9px 16px; border-radius: 12px;
+      font: 500 13px/1.3 Roboto, system-ui, sans-serif; color: #fff;
+      background: rgb(15 15 18 / .92); box-shadow: 0 10px 30px rgb(0 0 0 / .4);
+      transition: opacity .2s, translate .2s;
+    }
+    .ocyt-page-toast[hidden] { display: flex !important; opacity: 0; translate: -50% 10px; pointer-events: none; }
+    .ocyt-page-toast button {
+      font: 600 12px/1 Roboto, system-ui, sans-serif; color: #fff; cursor: pointer;
+      padding: 7px 10px; border: 0; border-radius: 7px; background: #ff3b3f;
+    }
 
     /* While a transcript loads, captions switch on for a moment: keep them invisible. */
     html[data-ocyt-cc-quiet] .ytp-caption-window-container { opacity: 0 !important; }
@@ -399,6 +465,8 @@ if (!globalThis.__oneClickYTContent) {
   // ---- A–B loop and repeat --------------------------------------------------------
   const loop = { a: null, b: null, enabled: false, videoId: null };
   let loopTimer = null;
+  // Clips played back to back (a highlight reel), driven by the same loop timer.
+  const reel = { clips: [], index: -1 };
 
   function syncLoopTimer() {
     clearInterval(loopTimer);
@@ -408,6 +476,10 @@ if (!globalThis.__oneClickYTContent) {
         const video = getVideo();
         if (!video || isAdShowing()) return;
         if (video.currentTime >= loop.b || video.ended) {
+          if (reel.index >= 0) {
+            advanceReel(video);
+            return;
+          }
           video.currentTime = loop.a;
           if (video.paused) video.play();
         }
@@ -415,14 +487,56 @@ if (!globalThis.__oneClickYTContent) {
     }
   }
 
+  function playReelClip(video, index) {
+    const clip = reel.clips[index];
+    reel.index = index;
+    Object.assign(loop, { a: clip.t, b: clip.end, enabled: true, videoId: currentVideoId() });
+    syncLoopTimer();
+    video.currentTime = clip.t;
+    if (video.paused) video.play();
+    showOsd(`Clip ${index + 1}/${reel.clips.length}${clip.text ? ` · ${clip.text}` : ''}`);
+  }
+
+  function advanceReel(video) {
+    if (reel.index + 1 < reel.clips.length) {
+      playReelClip(video, reel.index + 1);
+      return;
+    }
+    stopReel();
+    video.pause();
+    showOsd('End of clips');
+  }
+
+  function stopReel() {
+    if (reel.index < 0) return;
+    reel.index = -1;
+    reel.clips = [];
+    Object.assign(loop, { a: null, b: null, enabled: false });
+    syncLoopTimer();
+  }
+
+  function playClips({ clips, start = 0 }) {
+    const video = getVideo();
+    const list = (clips || [])
+      .filter((c) => Number.isFinite(c.t) && Number.isFinite(c.end) && c.end > c.t)
+      .sort((x, y) => x.t - y.t);
+    if (!video || !list.length) return { ok: false };
+    reel.clips = list.map(({ t, end, text }) => ({ t, end, text: String(text || '').slice(0, 60) }));
+    playReelClip(video, Math.min(Math.max(0, start), list.length - 1));
+    return { ok: true, reel: { index: reel.index, total: reel.clips.length } };
+  }
+
   function resetLoopFor(id) {
     if (loop.videoId === id) return;
+    reel.index = -1;
+    reel.clips = [];
     Object.assign(loop, { a: null, b: null, enabled: false, videoId: id });
     syncLoopTimer();
   }
 
   function setLoop({ a, b, enabled, clear }) {
     resetLoopFor(currentVideoId());
+    stopReel(); // setting a loop by hand ends the clip reel
     if (clear) Object.assign(loop, { a: null, b: null, enabled: false });
     if (a !== undefined) loop.a = a === null ? null : Math.max(0, Number(a));
     if (b !== undefined) loop.b = b === null ? null : Math.max(0, Number(b));
@@ -815,6 +929,396 @@ if (!globalThis.__oneClickYTContent) {
     return { ok: true, videoId: id, chapters: list };
   }
 
+  // ---- Content filter: hide channels, topics and single videos everywhere ---------------------
+  // Rules live in sync storage ({ id, type: 'channel'|'keyword'|'video', value, name }), so
+  // they follow you to other computers. Cards are matched by title, channel name or handle,
+  // and video id, then hidden with an attribute (YouTube's own markup is never removed).
+  const CARD_SELECTOR = [
+    'ytd-rich-item-renderer', 'ytd-video-renderer', 'ytd-compact-video-renderer', 'ytd-grid-video-renderer',
+    'yt-lockup-view-model', 'ytm-shorts-lockup-view-model', 'ytd-reel-item-renderer'
+  ].join(',');
+  const HOST_SELECTOR = 'ytd-rich-item-renderer, ytm-shorts-lockup-view-model-v2';
+  const fold = (text) => (text || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const filterState = { matchers: [], signatures: new WeakMap(), version: 0, hiddenHere: new Map(), stats: { ids: new Set(), rules: {} } };
+
+  function buildMatchers() {
+    filterState.version += 1;
+    filterState.matchers = (settings.blockRules || []).map((rule) => {
+      if (rule.type === 'keyword') {
+        // Whole words in any script: letters, combining marks and digits form a word.
+        const words = fold(rule.value).split(' ').map(escapeRegExp).join('\\s+');
+        const pattern = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${words}(?![\\p{L}\\p{M}\\p{N}])`, 'iu');
+        return { rule, test: (card) => pattern.test(fold(card.title)) };
+      }
+      if (rule.type === 'channel') {
+        const handle = (rule.value || '').startsWith('@') ? rule.value.toLowerCase() : '';
+        const name = fold(rule.name || (handle ? '' : rule.value));
+        return { rule, test: (card) => (handle && card.handle === handle) || (!!name && fold(card.channel) === name) };
+      }
+      return { rule, test: (card) => card.id === rule.value };
+    });
+  }
+
+  function decodeHandle(href) {
+    const raw = href?.match(/^\/(@[^/?#]+)/)?.[1] || '';
+    try { return decodeURIComponent(raw).toLowerCase(); } catch { return raw.toLowerCase(); }
+  }
+
+  function cardInfo(el) {
+    const link = el.querySelector('a[href^="/watch?v="], a[href^="/shorts/"]');
+    const href = link?.getAttribute('href') || '';
+    const id = (href.match(/[?&]v=([\w-]{11})/) || href.match(/\/shorts\/([\w-]{11})/))?.[1] || '';
+    const titleEl = el.querySelector('#video-title, [class*="MetadataViewModelTitle"], [class*="metadata-view-model__title"], h3 a[title], h3');
+    const title = (titleEl?.getAttribute('title') || titleEl?.textContent || link?.title || '').trim();
+    const channelLink = el.querySelector('ytd-channel-name a, a[href^="/@"]');
+    const handle = decodeHandle(channelLink?.getAttribute('href'));
+    const channelEl = el.querySelector('ytd-channel-name #text, ytd-channel-name a, [class*="MetadataRow"] [class*="MetadataText"], [class*="metadata-row"] [class*="metadata-text"]');
+    const channel = (channelEl?.textContent || '').trim();
+    return { id, title, channel, handle, isShort: href.startsWith('/shorts/') };
+  }
+
+  // Pages you open on purpose (a channel, a playlist) are left alone.
+  const filterPaused = () => !settings.blockOn || /^\/(@|channel\/|c\/|user\/|playlist)/.test(location.pathname);
+
+  function scanCards() {
+    scanTimer = null;
+    const paused = filterPaused() || !filterState.matchers.length;
+    const seen = new Set();
+    for (const el of document.querySelectorAll(CARD_SELECTOR)) {
+      // Nested matches (a lockup inside a rich item) are handled by the outer card.
+      if (el.parentElement?.closest(CARD_SELECTOR)) continue;
+      const host = el.closest(HOST_SELECTOR) || el;
+      if (seen.has(host)) continue;
+      seen.add(host);
+      if (paused) {
+        if (host.hasAttribute('data-ocyt-hide')) host.removeAttribute('data-ocyt-hide');
+        continue;
+      }
+      const card = cardInfo(el);
+      // YouTube recycles card elements: re-check whenever the content changes.
+      const signature = `${filterState.version}|${card.id}|${card.title}|${card.channel}|${card.handle}`;
+      if (filterState.signatures.get(host) === signature) continue;
+      filterState.signatures.set(host, signature);
+      const hit = card.title || card.id ? filterState.matchers.find((m) => m.test(card)) : null;
+      if (hit) {
+        host.setAttribute('data-ocyt-hide', hit.rule.id);
+        if (card.id && !filterState.stats.ids.has(card.id)) {
+          filterState.stats.ids.add(card.id);
+          filterState.stats.rules[hit.rule.id] = (filterState.stats.rules[hit.rule.id] || 0) + 1;
+        }
+      } else if (host.hasAttribute('data-ocyt-hide')) {
+        host.removeAttribute('data-ocyt-hide');
+      }
+    }
+  }
+
+  let scanTimer = null;
+  const scheduleScan = () => { scanTimer ??= setTimeout(scanCards, 150); };
+  new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('yt-navigate-finish', scheduleScan);
+
+  const hiddenOnPage = () => document.querySelectorAll('[data-ocyt-hide]').length;
+
+  // Daily count of hidden videos (each video once), and how often each rule matched.
+  async function flushFilterStats() {
+    const { ids, rules } = filterState.stats;
+    if (!ids.size) return;
+    const count = ids.size;
+    const perRule = { ...rules };
+    filterState.stats = { ids: new Set(), rules: {} };
+    const { blockStats = {} } = await chrome.storage.local.get('blockStats');
+    const fresh = blockStats.day !== today();
+    const byRule = blockStats.byRule || {};
+    for (const [rule, n] of Object.entries(perRule)) byRule[rule] = (byRule[rule] || 0) + n;
+    await chrome.storage.local.set({
+      blockStats: { day: today(), today: (fresh ? 0 : blockStats.today || 0) + count, total: (blockStats.total || 0) + count, byRule }
+    });
+  }
+  setInterval(flushFilterStats, 10000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushFilterStats(); });
+
+  // The same channel can come with a handle (home, search) or only a name (sidebar).
+  const sameRule = (a, b) => a.type === b.type && (fold(a.value) === fold(b.value)
+    || (a.type === 'channel' && !!fold(a.name) && fold(a.name) === fold(b.name)));
+
+  async function addRules(newRules) {
+    const { blockRules = [] } = await chrome.storage.sync.get({ blockRules: [] });
+    const added = newRules
+      .filter((r) => r.value && !blockRules.some((known) => sameRule(known, r)))
+      .map((r) => ({ id: crypto.randomUUID().slice(0, 8), at: Date.now(), ...r }));
+    if (!added.length) return [];
+    const next = [...blockRules, ...added];
+    settings.blockRules = next;
+    buildMatchers();
+    scanCards();
+    await chrome.storage.sync.set({ blockRules: next });
+    return added;
+  }
+
+  async function removeRules(ids) {
+    const { blockRules = [] } = await chrome.storage.sync.get({ blockRules: [] });
+    const next = blockRules.filter((r) => !ids.includes(r.id));
+    settings.blockRules = next;
+    buildMatchers();
+    scanCards();
+    await chrome.storage.sync.set({ blockRules: next });
+  }
+
+  // ---- Quick hide: a small button on the card under the pointer ------------------------------
+  const STOP_WORDS = new Set(('a an and are as at be but by for from has have how i if in into is it its me my no not of on or our ' +
+    'so than that the their them then there these they this to too up us was we what when where which who why will with ' +
+    'you your vs ft feat official video full new best top part ep episode').split(' '));
+  // Built with DOM calls: YouTube enforces Trusted Types, which rejects innerHTML.
+  function hideIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', '12');
+    circle.setAttribute('cy', '12');
+    circle.setAttribute('r', '8.5');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M6 18 18 6');
+    svg.append(circle, path);
+    return svg;
+  }
+  let qhButton = null;
+  let qhCard = null;
+  let qhMenu = null;
+  let qhHideTimer = null;
+
+  function titleWords(title) {
+    const words = fold(title).split(/[^\p{L}\p{M}\p{N}']+/u)
+      .map((w) => w.replace(/^'+|'+$/g, ''))
+      .filter((w) => w && !STOP_WORDS.has(w) && !/^\d+$/.test(w) && (w.length >= 3 || /[^\x00-\x7f]/.test(w)));
+    return [...new Set(words)].slice(0, 10);
+  }
+
+  function thumbRect(el) {
+    const thumb = el.querySelector('ytd-thumbnail, yt-thumbnail-view-model, a#thumbnail, [class*="ContentImage"], img') || el;
+    return thumb.getBoundingClientRect();
+  }
+
+  function placeQuickHide(el) {
+    if (!qhButton) {
+      qhButton = document.createElement('button');
+      qhButton.type = 'button';
+      qhButton.className = 'ocyt-qh';
+      qhButton.title = 'Hide with OneClickYT';
+      qhButton.setAttribute('aria-label', 'Hide this channel or topic');
+      qhButton.append(hideIcon());
+      qhButton.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (qhCard) openQuickMenu(qhCard);
+      });
+      qhButton.addEventListener('mouseenter', () => clearTimeout(qhHideTimer));
+      document.documentElement.appendChild(qhButton);
+    }
+    const rect = thumbRect(el);
+    if (rect.width < 80) return;
+    qhCard = el;
+    qhButton.style.left = `${Math.round(rect.left + 8)}px`;
+    qhButton.style.top = `${Math.round(rect.top + 8)}px`;
+    qhButton.classList.add('show');
+  }
+
+  function hideQuickHide() {
+    qhButton?.classList.remove('show');
+  }
+
+  document.addEventListener('mouseover', (event) => {
+    if (!settings.blockOn || !settings.blockButton || qhMenu) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest('.ocyt-qh')) return;
+    let el = target.closest(CARD_SELECTOR);
+    while (el?.parentElement?.closest(CARD_SELECTOR)) el = el.parentElement.closest(CARD_SELECTOR);
+    if (!el || filterPaused()) {
+      clearTimeout(qhHideTimer);
+      qhHideTimer = setTimeout(hideQuickHide, 250);
+      return;
+    }
+    clearTimeout(qhHideTimer);
+    if (el !== qhCard || !qhButton?.classList.contains('show')) placeQuickHide(el);
+  }, { passive: true });
+  window.addEventListener('scroll', () => { if (!qhMenu) hideQuickHide(); }, { passive: true, capture: true });
+
+  function closeQuickMenu() {
+    qhMenu?.remove();
+    qhMenu = null;
+  }
+
+  function option(label, detail, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ocyt-opt';
+    const strong = document.createElement('b');
+    strong.textContent = label;
+    button.append(strong);
+    if (detail) {
+      const small = document.createElement('small');
+      small.textContent = detail;
+      button.append(small);
+    }
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function heading(text) {
+    const h = document.createElement('h4');
+    h.textContent = text;
+    return h;
+  }
+
+  function openQuickMenu(el) {
+    closeQuickMenu();
+    const card = cardInfo(el);
+    const menu = document.createElement('div');
+    menu.className = 'ocyt-menu';
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', 'Hide from YouTube');
+
+    const hideWith = async (rules, message) => {
+      closeQuickMenu();
+      hideQuickHide();
+      const added = await addRules(rules);
+      if (!added.length) return;
+      showPageToast(`${message} · ${hiddenOnPage()} hidden on this page`, 'Undo', () => removeRules(added.map((r) => r.id)));
+    };
+
+    menu.append(heading('Hide from your YouTube'));
+    const row = document.createElement('div');
+    row.className = 'ocyt-row';
+    if (card.channel || card.handle) {
+      row.append(option(`Channel: ${card.channel || card.handle}`, 'everywhere', () =>
+        hideWith([{ type: 'channel', value: card.handle || card.channel, name: card.channel || card.handle }], `Hiding ${card.channel || card.handle}`)));
+    }
+    if (card.id) {
+      row.append(option('Just this video', '', () =>
+        hideWith([{ type: 'video', value: card.id, name: card.title.slice(0, 120) }], 'Video hidden')));
+    }
+    menu.append(row);
+
+    // Topics: pick words from the title (or type your own) to hide every video about them.
+    menu.append(heading('Hide videos about…'));
+    const words = document.createElement('div');
+    words.className = 'ocyt-words';
+    const picked = new Set();
+    const add = document.createElement('div');
+    add.className = 'ocyt-add';
+    const input = document.createElement('input');
+    input.placeholder = 'or type a word or phrase';
+    input.setAttribute('aria-label', 'Word or phrase to hide');
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'ocyt-go';
+    const refresh = () => {
+      const count = picked.size + (input.value.trim() ? 1 : 0);
+      go.textContent = count ? `Hide ${count}` : 'Hide';
+      go.disabled = !count;
+    };
+    for (const word of titleWords(card.title)) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'ocyt-word';
+      chip.textContent = word;
+      chip.setAttribute('aria-pressed', 'false');
+      chip.addEventListener('click', () => {
+        if (picked.has(word)) picked.delete(word);
+        else picked.add(word);
+        chip.setAttribute('aria-pressed', String(picked.has(word)));
+        refresh();
+      });
+      words.append(chip);
+    }
+    const submit = () => {
+      const list = [...picked];
+      if (input.value.trim()) list.push(input.value.trim());
+      if (!list.length) return;
+      hideWith(list.map((value) => ({ type: 'keyword', value })),
+        list.length === 1 ? `Hiding videos about “${list[0]}”` : `Hiding ${list.length} topics`);
+    };
+    input.addEventListener('input', refresh);
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation(); // keep YouTube's shortcuts out of the way while typing
+      if (event.key === 'Enter') submit();
+      if (event.key === 'Escape') closeQuickMenu();
+    });
+    go.addEventListener('click', submit);
+    add.append(input, go);
+    if (words.childElementCount) menu.append(words);
+    menu.append(add);
+    const foot = document.createElement('p');
+    foot.className = 'ocyt-foot';
+    foot.textContent = 'Undo any time from the OneClickYT popup → Smart → Hidden.';
+    menu.append(foot);
+    refresh();
+
+    document.documentElement.appendChild(menu);
+    qhMenu = menu;
+    const rect = thumbRect(el);
+    const width = menu.offsetWidth;
+    const left = Math.min(window.innerWidth - width - 12, Math.max(12, rect.left + 8));
+    const top = Math.min(window.innerHeight - menu.offsetHeight - 12, Math.max(12, rect.top + 44));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    menu.querySelector('button')?.focus();
+  }
+
+  document.addEventListener('pointerdown', (event) => {
+    if (!qhMenu) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target?.closest('.ocyt-menu, .ocyt-qh')) closeQuickMenu();
+  }, true);
+  document.addEventListener('keydown', (event) => {
+    if (qhMenu && event.key === 'Escape') closeQuickMenu();
+  }, true);
+  window.addEventListener('scroll', () => { if (qhMenu) closeQuickMenu(); }, { passive: true });
+
+  let pageToastTimer = null;
+  function showPageToast(text, actionLabel, onAction) {
+    let toast = document.querySelector('.ocyt-page-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.className = 'ocyt-page-toast';
+      toast.setAttribute('role', 'status');
+      toast.hidden = true;
+      document.documentElement.appendChild(toast);
+    }
+    const label = document.createElement('span');
+    label.textContent = text;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = actionLabel;
+    button.addEventListener('click', () => {
+      onAction();
+      toast.hidden = true;
+    });
+    toast.replaceChildren(label, button);
+    requestAnimationFrame(() => { toast.hidden = false; });
+    clearTimeout(pageToastTimer);
+    pageToastTimer = setTimeout(() => { toast.hidden = true; }, 7000);
+  }
+
+  function setPeek(on) {
+    document.documentElement.toggleAttribute('data-ocyt-peek', !!on);
+    return { ok: true, peek: !!on };
+  }
+
+  // The channel of the video being watched, for "hide this channel" in the popup.
+  function watchChannel() {
+    const link = document.querySelector('ytd-watch-metadata ytd-channel-name a, #owner ytd-channel-name a');
+    return {
+      handle: decodeHandle(link?.getAttribute('href')),
+      name: (link?.textContent || '').trim()
+    };
+  }
+
   // ---- Transcript ---------------------------------------------------------------------------
   const transcriptCache = new Map(); // `${videoId}|${lang}|${kind}` -> result
   async function getTranscript({ lang, kind } = {}) {
@@ -955,7 +1459,9 @@ if (!globalThis.__oneClickYTContent) {
   // ---- State snapshot for the popup ----------------------------------------------
   async function getState() {
     const video = getVideo();
-    if (!video) return { ok: true, hasVideo: false };
+    if (!video) {
+      return { ok: true, hasVideo: false, hiddenHere: hiddenOnPage(), peek: document.documentElement.hasAttribute('data-ocyt-peek') };
+    }
     const player = (await callPlayer('getState')) || {};
     const baseVolume = Number.isFinite(player.volume) ? player.volume : Math.round(video.volume * 100);
     const muted = player.muted ?? video.muted;
@@ -981,18 +1487,24 @@ if (!globalThis.__oneClickYTContent) {
       isAd: !!player.isAd,
       adsSkipped,
       loop: { a: loopState.a, b: loopState.b, enabled: loopState.enabled },
+      reel: reel.index >= 0 ? { index: reel.index, total: reel.clips.length } : null,
       repeat: video.loop,
       silenceFast,
       silenceBlocked: settings.silenceSkip && silenceBlocked,
       segmentStatus,
       segments: segments.map(({ start, end, category }) => ({ start, end, category })),
-      filters: { ...filters }
+      filters: { ...filters },
+      hiddenHere: hiddenOnPage(),
+      peek: document.documentElement.hasAttribute('data-ocyt-peek'),
+      channel: { ...watchChannel(), name: watchChannel().name || player.author || '' }
     };
   }
 
   // ---- Settings ------------------------------------------------------------------
   chrome.storage.sync.get(settings, (stored) => {
     Object.assign(settings, stored);
+    buildMatchers();
+    scheduleScan();
     applyFocus();
     watchPlayer();
     applyAutoHD();
@@ -1007,6 +1519,11 @@ if (!globalThis.__oneClickYTContent) {
       if (key in settings) settings[key] = newValue ?? settings[key];
     }
     if (changes.focus) applyFocus();
+    if (changes.blockRules || changes.blockOn) {
+      buildMatchers();
+      scanCards();
+    }
+    if (changes.blockButton && !settings.blockButton) hideQuickHide();
     if (changes.sponsorBlock || changes.sbCategories) loadSegments(true);
     if (changes.silenceSkip) syncSilenceSkip();
     if (changes.skipAds) {
@@ -1053,6 +1570,17 @@ if (!globalThis.__oneClickYTContent) {
     getChapters,
     getTranscript: ({ lang, kind }) => getTranscript({ lang, kind }),
     command: ({ name }) => runCommand(name),
+    setPeek: ({ value }) => setPeek(value),
+    playClips: (request) => playClips(request),
+    stopClips: () => {
+      stopReel();
+      return { ok: true };
+    },
+    addBlockRules: async ({ rules }) => ({ ok: true, added: await addRules(rules || []) }),
+    flushFilterStats: async () => {
+      await flushFilterStats();
+      return { ok: true };
+    },
     reloadSegments: async () => {
       await loadSegments(true);
       return { ok: true, status: segmentStatus };
