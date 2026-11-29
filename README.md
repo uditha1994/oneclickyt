@@ -31,6 +31,9 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
   `Shift`+click a second line to select a whole passage, then save it as one clip or copy it
 - **Export**: copy the transcript, or save it as Markdown with clickable timestamps; any caption language the video has
+- **Playlist planner** (Contents → Playlist, or the popup on a playlist page): total length, what's left (minus what
+  you've already watched), how long that takes at your speed, and how much to watch each day to finish by a date.
+  Click any video in the list to open it
 
 ### 📝 Notes
 - Each note is pinned to the moment you **start typing**, and the video can pause while you type
@@ -44,6 +47,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 
 ### ⚡ Smart
 - **Time saved**: how much time speed, silence skipping, sponsor skipping and ad skipping saved you, in total and today
+- **Watch time and a daily goal**: a ring shows today's watching against your goal, with the last 7 days as bars.
+  When you reach it, a gentle reminder appears in the player (or the video pauses, if you prefer), then every 30 minutes
 - **Skip sponsors & filler** (opt-in): sponsor, promo, intro, outro and reminder segments from the
   [SponsorBlock](https://sponsor.ajay.app) community, with an **Undo** in the player. Only a short hash of the
   video ID is sent, and Chrome asks for permission the first time you turn it on
@@ -66,6 +71,8 @@ Take unwanted content off your YouTube completely: home feed, search results, th
   and on the current page. One click hides the channel you're watching
 - **Hide suggestions by length or age** on Home and next to videos: e.g. nothing under 1 minute, nothing older than a year
   (search results are left alone, so you can still find old videos on purpose)
+- **Hide videos you've watched** (or half-watched) from suggestions — from YouTube's red progress bar when you're signed in,
+  and from OneClickYT's own record of what you've played in this browser
 - **Comments too**: the same words hide comments, and an `@channel` rule hides that person's comments
 - **Peek** outlines what's hidden on the page without changing any rules; **pause** turns hiding off for a while
 - Words match whole words in any language, so *AI* doesn't hide "tr**ai**ning". Rules sync to your other computers

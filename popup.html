@@ -50,6 +50,8 @@
     <symbol id="i-panel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/><path d="M16.5 8h2M16.5 11h2" stroke-linecap="round"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-playlist" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M4 11h12M4 16h7"/><path d="M15 14.5v6l5-3z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-books" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="M16.6 5.2l3.6-.9 3 15.6-3.6.9z"/></symbol>
   </svg>
 
@@ -135,6 +137,11 @@
             <option value="180">6 months</option><option value="365">1 year</option><option value="730">2 years</option><option value="1825">5 years</option>
           </select>
         </label>
+        <label>Hide videos I've watched
+          <select class="mini-select" id="block-watched">
+            <option value="0">Off</option><option value="90">Watched</option><option value="50">Half or more</option>
+          </select>
+        </label>
         <label class="check wide"><input type="checkbox" id="block-comments" checked> Also hide comments with these words or from these @channels</label>
       </div>
 
@@ -175,6 +182,60 @@
       <p class="keys-hint">Inside these hours, focus mode hides what you picked (suggestions, comments, Shorts, end cards). Outside them, YouTube is back to normal. Your Hidden list always applies.</p>
     </div>
 
+    <!-- Playlist planner: lives in Contents → Playlist, or in the empty state on a playlist page -->
+    <template id="planner-template">
+      <div class="planner" id="planner">
+        <div class="planner-head">
+          <p class="planner-title" id="planner-title">Playlist</p>
+          <span class="readout" id="planner-pos"></span>
+        </div>
+        <div class="planner-stats">
+          <div><b id="planner-total">–</b><span>total</span></div>
+          <div><b id="planner-left">–</b><span id="planner-left-label">left</span></div>
+          <div class="accent"><b id="planner-at">–</b><span id="planner-at-label">at 1×</span></div>
+        </div>
+        <div class="planner-row">
+          <span>Speed</span>
+          <div class="seg" id="planner-speeds" role="group" aria-label="Plan at speed">
+            <button type="button" class="seg-btn" data-plan-speed="1">1×</button>
+            <button type="button" class="seg-btn" data-plan-speed="1.25">1.25</button>
+            <button type="button" class="seg-btn" data-plan-speed="1.5">1.5</button>
+            <button type="button" class="seg-btn" data-plan-speed="2">2×</button>
+          </div>
+        </div>
+        <div class="planner-row">
+          <label for="planner-date">Finish by</label>
+          <input type="date" id="planner-date">
+        </div>
+        <p class="planner-pace" id="planner-pace">Pick a date to see how much to watch each day.</p>
+        <ol class="planner-list" id="planner-list" aria-label="Videos in this playlist"></ol>
+        <p class="planner-note" id="planner-note" hidden></p>
+      </div>
+    </template>
+
+    <!-- Daily watch time -->
+    <div class="sheet goal-sheet" id="goal-sheet" popover aria-labelledby="goal-title">
+      <div class="sheet-head"><h2 id="goal-title">Watch time</h2><span class="readout" id="goal-week">This week 0m</span></div>
+      <div class="goal-hero">
+        <svg class="goal-ring" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27" class="track"/><circle cx="32" cy="32" r="27" class="fill" id="goal-ring-fill"/></svg>
+        <div><strong id="goal-today">0m</strong><span id="goal-of">watched today</span></div>
+      </div>
+      <div class="goal-bars" id="goal-bars" aria-label="Last 7 days"></div>
+      <div class="planner-row"><span>Daily goal</span>
+        <select class="mini-select" id="goal-select">
+          <option value="0">No goal</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">1 hour</option>
+          <option value="90">1.5 hours</option><option value="120">2 hours</option><option value="180">3 hours</option>
+        </select>
+      </div>
+      <div class="planner-row"><span>When I reach it</span>
+        <div class="seg" role="group" aria-label="When the goal is reached">
+          <button type="button" class="seg-btn" data-goal-action="remind" aria-pressed="true">Remind me</button>
+          <button type="button" class="seg-btn" data-goal-action="pause" aria-pressed="false">Pause video</button>
+        </div>
+      </div>
+      <p class="keys-hint">Counts time a video actually plays, ads excluded. After the goal, a gentle reminder comes every 30 minutes.</p>
+    </div>
+
     <!-- Shown when the active tab isn't a YouTube video -->
     <section class="empty" id="empty" hidden>
       <div class="empty-art" aria-hidden="true">
@@ -185,6 +246,7 @@
       <button class="primary-btn" id="open-youtube" type="button">
         Open YouTube <svg><use href="#i-external"/></svg>
       </button>
+      <div class="empty-planner" id="empty-planner" hidden></div>
     </section>
 
     <main class="deck" id="deck">
@@ -323,6 +385,7 @@
             <div class="seg" role="group" aria-label="Show">
               <button type="button" class="seg-btn" data-contents="chapters" aria-pressed="true">Chapters</button>
               <button type="button" class="seg-btn" data-contents="transcript" aria-pressed="false">Transcript</button>
+              <button type="button" class="seg-btn" data-contents="playlist" aria-pressed="false" hidden>Playlist</button>
             </div>
             <div class="stepper" id="chapter-stepper">
               <button type="button" class="step-btn" id="chapter-prev" aria-label="Previous chapter" title="Previous chapter (,)"><svg><use href="#i-prev"/></svg></button>
@@ -336,6 +399,8 @@
             <ol class="chapter-list" id="chapter-list" aria-label="Chapters"></ol>
             <p class="note-empty" id="chapters-empty">This video has no chapters. When it does, you can jump between them and loop one from here.</p>
           </div>
+
+          <div class="contents-pane" id="pane-playlist" hidden></div>
 
           <div class="contents-pane" id="pane-transcript" hidden>
             <div class="search-box">
@@ -399,7 +464,12 @@
         <section class="panel saved" aria-labelledby="saved-label">
           <div class="panel-head">
             <h2 id="saved-label">Time saved</h2>
-            <span class="readout" id="saved-today">Today 0m</span>
+            <div class="head-actions">
+              <span class="readout" id="saved-today">Today 0m</span>
+              <button type="button" class="step-btn wide goal-btn" id="goal-btn" popovertarget="goal-sheet" title="Watch time today and your daily goal">
+                <svg class="mini-ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" class="track"/><circle cx="10" cy="10" r="7.5" class="fill" id="goal-mini"/></svg><span id="goal-btn-text">0m</span>
+              </button>
+            </div>
           </div>
           <div class="saved-row">
             <strong class="saved-total" id="saved-total">0m</strong>

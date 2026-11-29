@@ -107,6 +107,22 @@ const el = {
   blockLength: $('#block-length'),
   blockAge: $('#block-age'),
   blockComments: $('#block-comments'),
+  blockWatched: $('#block-watched'),
+  panePlaylist: $('#pane-playlist'),
+  playlistMode: $('[data-contents="playlist"]'),
+  plannerTemplate: $('#planner-template'),
+  emptyPlanner: $('#empty-planner'),
+  goalBtn: $('#goal-btn'),
+  goalBtnText: $('#goal-btn-text'),
+  goalMini: $('#goal-mini'),
+  goalSheet: $('#goal-sheet'),
+  goalRing: $('#goal-ring-fill'),
+  goalToday: $('#goal-today'),
+  goalOf: $('#goal-of'),
+  goalWeek: $('#goal-week'),
+  goalBars: $('#goal-bars'),
+  goalSelect: $('#goal-select'),
+  goalActions: $$('[data-goal-action]'),
   focusChipsGroup: $('#focus-chips'),
   scheduleOpen: $('#schedule-open'),
   scheduleSheet: $('#schedule-sheet'),
@@ -303,7 +319,9 @@ function createPreviewApi() {
       { id: 'r4', type: 'video', value: 'dQw4w9WgXcQ', name: 'Never Gonna Give You Up' }
     ]
   };
+  const dayKey = (offset) => { const d = new Date(); d.setDate(d.getDate() - offset); return d.toLocaleDateString('en-CA'); };
   const local = {
+    watchTime: { days: { [dayKey(6)]: 2900, [dayKey(5)]: 5400, [dayKey(4)]: 1800, [dayKey(3)]: 4300, [dayKey(2)]: 3700, [dayKey(1)]: 6100, [dayKey(0)]: 2520 } },
     blockStats: { day: new Date().toLocaleDateString('en-CA'), today: 37, total: 412, byRule: { r1: 140, r2: 251, r3: 21 } },
     timeSaved: {
       total: { speed: 5420, silence: 1310, sponsor: 905, ads: 290 },
@@ -331,7 +349,17 @@ function createPreviewApi() {
     silenceFast: false, silenceBlocked: false, segmentStatus: 'ok',
     segments: [{ start: 600, end: 655, category: 'sponsor' }, { start: 1590, end: 1645, category: 'outro' }],
     filters: { brightness: 1, contrast: 1, saturate: 1, mirror: false },
-    hiddenHere: 6, peek: false, channel: { handle: '@studionotes', name: 'Studio Notes' }
+    hiddenHere: 6, peek: false, channel: { handle: '@studionotes', name: 'Studio Notes' },
+    watchedToday: 2520, hasPlaylist: mode !== 'noplaylist'
+  };
+  const previewPlaylist = {
+    id: 'PLpreview', title: 'Design systems, start to finish', total: 14, position: 4,
+    items: [
+      ['Why design systems fail', 742, 100], ['Tokens before components', 1288, 100], ['Naming that scales', 905, 60],
+      ['Designing calm interfaces', 1645, 19], ['Motion with purpose', 1130, 0], ['Accessible colour', 1420, 0],
+      ['Type scales in practice', 980, 0], ['Documentation people read', 1515, 0], ['Versioning without pain', 870, 0],
+      ['Case study: a settings page', 2210, 0]
+    ].map(([title, duration, watched], i) => ({ id: `v${i}`, title, duration, watched, current: i === 3 }))
   };
   const previewChapters = [
     { start: 0, title: 'Intro' }, { start: 95, title: 'Why calm interfaces matter' },
@@ -411,6 +439,9 @@ function createPreviewApi() {
     },
     flushStats: () => ({ ok: true }),
     flushFilterStats: () => ({ ok: true }),
+    flushWatchTime: () => ({ ok: true }),
+    getPlaylist: () => ({ ok: true, playlist: state.hasPlaylist ? previewPlaylist : null }),
+    openPlaylistItem: ({ index }) => { previewPlaylist.items.forEach((item, i) => { item.current = i === index; }); previewPlaylist.position = index + 1; return { ok: true }; },
     setPeek: ({ value }) => { state.peek = !!value; return { ok: true, peek: state.peek }; },
     playClips: ({ clips }) => { state.reel = { index: 0, total: clips.length }; return { ok: true, reel: state.reel }; },
     stopClips: () => { state.reel = null; return { ok: true }; },
@@ -452,7 +483,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.8.0'
+    version: '1.9.0'
   };
 }
 
@@ -533,6 +564,7 @@ async function command(action, data, failMessage) {
 function setAppState(state, label) {
   if (el.app.dataset.state !== state) el.app.dataset.state = state;
   setText(el.statusText, label);
+  el.statusText.title = label;
 }
 
 function showIdle(message, { offerYouTube = true } = {}) {
@@ -612,9 +644,22 @@ function syncClock(state) {
 function render(state) {
   if (state) renderBlockLive(state);
   if (!state?.hasVideo) {
-    showIdle('Pick a video on this page and your controls appear here.', { offerYouTube: false });
+    if (state?.hasPlaylist) {
+      showIdle('Here’s how long this playlist takes. Pick a video to get your controls.', { offerYouTube: false });
+      showIdlePlanner();
+    } else {
+      showIdle('Pick a video on this page and your controls appear here.', { offerYouTube: false });
+      el.emptyPlanner.hidden = true;
+    }
     return;
   }
+  el.emptyPlanner.hidden = true;
+  renderWatchToday(state.watchedToday);
+  if (el.playlistMode.hidden === !!state.hasPlaylist) {
+    el.playlistMode.hidden = !state.hasPlaylist;
+    if (!state.hasPlaylist && contentsMode === 'playlist') setContentsMode('chapters');
+  }
+  if (state.speed) planner.liveSpeed = state.speed;
   el.empty.hidden = true;
   if (state.isAd) setAppState('ad', state.adsSkipped && el.skipAdsBtn.getAttribute('aria-pressed') === 'true' ? 'Skipping ad' : 'Ad playing');
   else if (state.silenceFast) setAppState('live', 'Skipping silence');
@@ -832,12 +877,19 @@ function renderSeekMarks(force = false) {
 let contentsMode = 'chapters';
 
 function setContentsMode(mode, { focusSearch = false } = {}) {
-  contentsMode = mode === 'transcript' ? 'transcript' : 'chapters';
+  contentsMode = ['transcript', 'playlist'].includes(mode) ? mode : 'chapters';
+  if (contentsMode === 'playlist' && el.playlistMode.hidden) contentsMode = 'chapters';
   const isTranscript = contentsMode === 'transcript';
+  const isPlaylist = contentsMode === 'playlist';
   el.contentsModes.forEach((btn) => setPressed(btn, btn.dataset.contents === contentsMode));
-  el.paneChapters.hidden = isTranscript;
+  el.paneChapters.hidden = isTranscript || isPlaylist;
   el.paneTranscript.hidden = !isTranscript;
-  el.chapterStepper.hidden = isTranscript;
+  el.panePlaylist.hidden = !isPlaylist;
+  el.chapterStepper.hidden = isTranscript || isPlaylist;
+  if (isPlaylist) {
+    mountPlanner(el.panePlaylist);
+    loadPlaylist();
+  }
   el.transcriptLang.hidden = !isTranscript || transcript.tracks.length < 2;
   try { localStorage.setItem('oneclickyt-contents', contentsMode); } catch { /* storage blocked */ }
   if (isTranscript) {
@@ -1306,6 +1358,254 @@ function bindTranscript() {
 }
 
 // ---------------------------------------------------------------------------
+// Playlist planner: total length, what's left, time at your speed, daily pace
+// ---------------------------------------------------------------------------
+const planner = { data: null, speed: null, liveSpeed: 1, root: null, ui: null, loadedAt: 0, lastCurrent: -2 };
+
+function formatSpan(seconds) {
+  const m = Math.round((seconds || 0) / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`;
+}
+
+function mountPlanner(container) {
+  if (!planner.root) {
+    planner.root = el.plannerTemplate.content.firstElementChild.cloneNode(true);
+    const q = (selector) => planner.root.querySelector(selector);
+    planner.ui = {
+      title: q('#planner-title'), pos: q('#planner-pos'), total: q('#planner-total'), left: q('#planner-left'),
+      leftLabel: q('#planner-left-label'), at: q('#planner-at'), atLabel: q('#planner-at-label'),
+      speeds: [...planner.root.querySelectorAll('[data-plan-speed]')], date: q('#planner-date'),
+      pace: q('#planner-pace'), list: q('#planner-list'), note: q('#planner-note')
+    };
+    planner.ui.speeds.forEach((btn) => btn.addEventListener('click', () => {
+      planner.speed = Number(btn.dataset.planSpeed);
+      renderPlanner();
+    }));
+    planner.ui.date.min = new Date().toLocaleDateString('en-CA');
+    planner.ui.date.addEventListener('change', () => {
+      try { localStorage.setItem(`oneclickyt-plan-${planner.data?.id}`, planner.ui.date.value); } catch { /* storage blocked */ }
+      renderPlanner();
+    });
+    planner.ui.list.addEventListener('click', (event) => {
+      const row = event.target instanceof Element ? event.target.closest('li') : null;
+      if (!row) return;
+      command('openPlaylistItem', { index: Number(row.dataset.i) }, 'Couldn’t open that video');
+      setTimeout(loadPlaylist, 1500);
+    });
+  }
+  if (planner.root.parentElement !== container) container.append(planner.root);
+}
+
+async function loadPlaylist() {
+  planner.loadedAt = Date.now();
+  let response = null;
+  try { response = await api.send('getPlaylist'); } catch { /* tab busy */ }
+  const previousId = planner.data?.id;
+  planner.data = response?.playlist || null;
+  if (planner.data && planner.data.id !== previousId && planner.ui) {
+    let saved = '';
+    try { saved = localStorage.getItem(`oneclickyt-plan-${planner.data.id}`) || ''; } catch { /* storage blocked */ }
+    planner.ui.date.value = saved;
+  }
+  renderPlanner();
+}
+
+function showIdlePlanner() {
+  el.emptyPlanner.hidden = false;
+  mountPlanner(el.emptyPlanner);
+  if (Date.now() - planner.loadedAt > 4000) loadPlaylist();
+}
+
+function renderPlanner() {
+  const ui = planner.ui;
+  const data = planner.data;
+  if (!ui) return;
+  if (!data || !data.items.length) {
+    setText(ui.title, 'Playlist');
+    setText(ui.pace, 'The playlist is still loading on the page…');
+    ui.list.replaceChildren();
+    return;
+  }
+  const items = data.items;
+  const known = items.filter((item) => item.duration !== null);
+  const knownTotal = known.reduce((sum, item) => sum + item.duration, 0);
+  const average = known.length ? knownTotal / known.length : 0;
+  const unloaded = Math.max(0, data.total - items.length);
+  const total = knownTotal + average * (items.length - known.length + unloaded);
+  // What's left: from the current video on, minus what you've already watched of each.
+  const start = data.position > 0 ? data.position - 1 : 0;
+  let left = average * unloaded;
+  let leftCount = unloaded;
+  items.forEach((item, i) => {
+    if (i < start) return;
+    const length = item.duration ?? average;
+    const remaining = item.watched >= 90 ? 0 : length * (1 - (item.watched || 0) / 100);
+    left += remaining;
+    if (remaining > 0) leftCount += 1;
+  });
+  const speed = planner.speed ?? (Math.round((planner.liveSpeed || 1) * 100) / 100);
+  const at = left / speed;
+
+  setText(ui.title, data.title || 'Playlist');
+  ui.title.title = data.title || '';
+  setText(ui.pos, data.position ? `${data.position} / ${data.total}` : `${data.total} videos`);
+  setText(ui.total, formatSpan(total));
+  setText(ui.left, formatSpan(left));
+  setText(ui.leftLabel, `left · ${leftCount} video${leftCount === 1 ? '' : 's'}`);
+  setText(ui.at, formatSpan(at));
+  setText(ui.atLabel, `at ${speed}×`);
+  ui.speeds.forEach((btn) => setPressed(btn, Math.abs(Number(btn.dataset.planSpeed) - speed) < 0.01));
+
+  // Pace: how much to watch each day to finish by the chosen date (end of that day).
+  let pace = 'Pick a date to see how much to watch each day.';
+  if (ui.date.value) {
+    const end = new Date(`${ui.date.value}T23:59:59`);
+    const days = Math.ceil((end - new Date()) / 86400000);
+    if (days < 1) pace = 'Pick a date from today on.';
+    else if (left <= 0) pace = '<b>Done</b> — nothing left to watch.';
+    else {
+      const label = end.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+      pace = `<b>≈ ${formatSpan(at / days)} a day</b> for ${days} day${days === 1 ? '' : 's'} to finish by ${label}`;
+    }
+  }
+  // Built only from numbers and a formatted date.
+  if (ui.pace.innerHTML !== pace) ui.pace.innerHTML = pace;
+
+  const fragment = document.createDocumentFragment();
+  items.forEach((item, i) => {
+    const li = document.createElement('li');
+    li.dataset.i = String(i);
+    li.classList.toggle('current', !!item.current);
+    li.classList.toggle('done', item.watched >= 90);
+    li.title = item.watched ? `${item.title} · ${item.watched}% watched` : item.title;
+    const n = document.createElement('span');
+    n.className = 'n';
+    if (item.watched >= 90) n.innerHTML = '<svg><use href="#i-check"/></svg>';
+    else n.textContent = String(i + 1);
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = item.title || `Video ${i + 1}`;
+    const d = document.createElement('span');
+    d.className = 'd';
+    d.textContent = item.duration !== null ? formatTime(item.duration) : '–';
+    li.append(n, t, d);
+    fragment.append(li);
+  });
+  const scrollTop = ui.list.scrollTop;
+  ui.list.replaceChildren(fragment);
+  ui.list.scrollTop = scrollTop;
+  // Bring the current video into view when it changes.
+  const currentIndex = items.findIndex((item) => item.current);
+  if (currentIndex !== planner.lastCurrent) {
+    planner.lastCurrent = currentIndex;
+    ui.list.children[currentIndex]?.scrollIntoView({ block: 'nearest' });
+  }
+  ui.note.hidden = !unloaded;
+  if (unloaded) setText(ui.note, `${items.length} of ${data.total} loaded — the rest are estimated from the average length.`);
+}
+
+// Keep the planner fresh while it's on screen (progress and the current video change).
+setInterval(() => {
+  const onScreen = planner.root?.isConnected && (!el.panePlaylist.hidden || !el.emptyPlanner.hidden);
+  if (onScreen && Date.now() - planner.loadedAt > 4000) loadPlaylist();
+}, 1000);
+
+// ---------------------------------------------------------------------------
+// Daily watch time and goal
+// ---------------------------------------------------------------------------
+const goal = { settings: null, today: 0, days: {} };
+const RING_SMALL = 2 * Math.PI * 7.5;
+const RING_BIG = 2 * Math.PI * 27;
+
+function renderWatchToday(seconds) {
+  if (Number.isFinite(seconds)) goal.today = seconds;
+  const target = (goal.settings?.dailyGoal || 0) * 60;
+  const ratio = target ? Math.min(1, goal.today / target) : 0;
+  const met = !!target && goal.today >= target;
+  setText(el.goalBtnText, target ? `${formatSpan(goal.today)}/${formatSpan(target)}` : formatSpan(goal.today));
+  el.goalBtn.classList.toggle('met', met);
+  el.goalMini.style.strokeDasharray = String(RING_SMALL);
+  el.goalMini.style.strokeDashoffset = String(RING_SMALL * (1 - (target ? ratio : 0)));
+  if (el.goalSheet.matches(':popover-open')) renderGoalSheet();
+}
+
+function renderGoalSheet() {
+  const target = (goal.settings.dailyGoal || 0) * 60;
+  const ratio = target ? Math.min(1, goal.today / target) : 0;
+  el.goalSheet.classList.toggle('met', !!target && goal.today >= target);
+  el.goalRing.style.strokeDasharray = String(RING_BIG);
+  el.goalRing.style.strokeDashoffset = String(RING_BIG * (1 - ratio));
+  setText(el.goalToday, formatSpan(goal.today));
+  setText(el.goalOf, target ? `of ${formatSpan(target)} goal · ${Math.round((goal.today / target) * 100)}%` : 'watched today · no goal set');
+
+  // Last 7 days, today last.
+  const days = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const key = d.toLocaleDateString('en-CA');
+    days.push({ label: d.toLocaleDateString([], { weekday: 'narrow' }), seconds: i === 0 ? goal.today : goal.days[key] || 0, today: i === 0 });
+  }
+  const max = Math.max(target, ...days.map((d) => d.seconds), 60);
+  const bars = days.map((day) => {
+    const bar = document.createElement('div');
+    bar.className = 'goal-bar';
+    bar.classList.toggle('today', day.today);
+    bar.classList.toggle('over', !!target && day.seconds >= target && !day.today);
+    bar.title = `${formatSpan(day.seconds)}${day.today ? ' today' : ''}`;
+    const fill = document.createElement('i');
+    fill.style.height = `${Math.max(2, (day.seconds / max) * 58)}px`;
+    const label = document.createElement('span');
+    label.textContent = day.label;
+    bar.append(fill, label);
+    return bar;
+  });
+  if (target) {
+    const line = document.createElement('div');
+    line.className = 'goal-line';
+    line.style.bottom = `${(target / max) * 58 + 18}px`;
+    line.title = `Goal ${formatSpan(target)}`;
+    bars.push(line);
+  }
+  el.goalBars.replaceChildren(...bars);
+  setText(el.goalWeek, `This week ${formatSpan(days.reduce((sum, d) => sum + d.seconds, 0))}`);
+}
+
+async function refreshWatchHistory() {
+  await api.send('flushWatchTime').catch(() => {});
+  const stored = (await api.getLocal('watchTime')) || {};
+  goal.days = stored.days || {};
+  const todayKey = new Date().toLocaleDateString('en-CA');
+  goal.today = Math.max(goal.today, goal.days[todayKey] || 0);
+  renderWatchToday();
+  renderGoalSheet();
+}
+
+function bindGoal(settings) {
+  goal.settings = settings;
+  el.goalSelect.value = String(settings.dailyGoal || 0);
+  el.goalActions.forEach((btn) => setPressed(btn, btn.dataset.goalAction === (settings.goalAction || 'remind')));
+  el.goalSheet.addEventListener('toggle', (event) => { if (event.newState === 'open') refreshWatchHistory(); });
+  el.goalSelect.addEventListener('change', () => {
+    settings.dailyGoal = Number(el.goalSelect.value);
+    api.setSetting('dailyGoal', settings.dailyGoal);
+    renderWatchToday();
+    toast(settings.dailyGoal ? `Daily goal: ${el.goalSelect.selectedOptions[0].text}` : 'No daily goal');
+  });
+  el.goalActions.forEach((btn) => btn.addEventListener('click', () => {
+    settings.goalAction = btn.dataset.goalAction;
+    el.goalActions.forEach((b) => setPressed(b, b === btn));
+    api.setSetting('goalAction', settings.goalAction);
+  }));
+  renderWatchToday(0);
+  api.getLocal('watchTime').then((stored) => {
+    goal.days = stored?.days || {};
+    renderWatchToday(Math.max(goal.today, goal.days[new Date().toLocaleDateString('en-CA')] || 0));
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Picture filters
 // ---------------------------------------------------------------------------
 const sendFilters = throttle((change) => command('setFilters', change), 60);
@@ -1655,6 +1955,13 @@ function bindBlock(settings) {
   el.blockLength.value = String(settings.blockMinLength || 0);
   el.blockAge.value = String(settings.blockMaxAge || 0);
   el.blockComments.checked = settings.blockComments !== false;
+  el.blockWatched.value = String(settings.hideWatched || 0);
+  el.blockWatched.addEventListener('change', () => {
+    settings.hideWatched = Number(el.blockWatched.value);
+    api.setSetting('hideWatched', settings.hideWatched);
+    toast(settings.hideWatched === 90 ? 'Hiding videos you’ve watched'
+      : settings.hideWatched === 50 ? 'Hiding videos you’ve watched half of or more' : 'Showing watched videos');
+  });
   el.blockLength.addEventListener('change', () => {
     settings.blockMinLength = Number(el.blockLength.value);
     api.setSetting('blockMinLength', settings.blockMinLength);
@@ -2494,7 +2801,8 @@ async function poll() {
       sponsorBlock: false, sbCategories: ['sponsor', 'selfpromo', 'interaction'], silenceSkip: false,
       videoMemory: true, blockOn: true, blockButton: true, blockRules: [],
       blockComments: true, blockMinLength: 0, blockMaxAge: 0,
-      focusSchedule: { on: false, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' }
+      focusSchedule: { on: false, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' },
+      hideWatched: 0, dailyGoal: 0, goalAction: 'remind'
     }),
     api.connect()
   ]);
@@ -2508,6 +2816,7 @@ async function poll() {
   bindControls(settings);
   bindBlock(settings);
   bindSchedule(settings);
+  bindGoal(settings);
 
   const showConnection = (result) => {
     if (result === 'not-youtube') showIdle('Open any YouTube video and your controls appear here.');

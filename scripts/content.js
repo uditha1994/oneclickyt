@@ -22,7 +22,10 @@ if (!globalThis.__oneClickYTContent) {
     blockComments: true,
     blockMinLength: 0, // seconds; suggestions shorter than this are hidden
     blockMaxAge: 0, // days; suggestions older than this are hidden
-    focusSchedule: { on: false, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' }
+    focusSchedule: { on: false, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' },
+    hideWatched: 0, // 0 = off, 50 = half-watched or more, 90 = watched
+    dailyGoal: 0, // minutes of watching a day; 0 = no goal
+    goalAction: 'remind' // 'remind' or 'pause' when the goal is reached
   };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const isShorts = () => location.pathname.startsWith('/shorts/');
@@ -815,6 +818,8 @@ if (!globalThis.__oneClickYTContent) {
     const video = getVideo();
     if (!video) return;
     if (!video.paused && !adActive && !isAdShowing() && dt < 1) {
+      watchTime.pending += dt;
+      if (Math.floor(now / 5000) !== Math.floor((now - dt * 1000) / 5000)) checkGoal(video);
       const rate = video.playbackRate;
       const normal = silenceFast ? silenceNormalRate : rate;
       // Media time advanced minus wall time = time saved versus 1x.
@@ -825,6 +830,9 @@ if (!globalThis.__oneClickYTContent) {
     checkSegments(video);
   }, 200);
   setInterval(flushStats, 15000);
+  setInterval(flushWatchTime, 15000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushWatchTime(); });
+  window.addEventListener('pagehide', () => { flushWatchTime(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) flushStats(); });
   window.addEventListener('pagehide', () => { flushStats(); });
 
@@ -1015,15 +1023,61 @@ if (!globalThis.__oneClickYTContent) {
     const handle = decodeHandle(channelLink?.getAttribute('href'));
     const channelEl = el.querySelector('ytd-channel-name #text, ytd-channel-name a, [class*="MetadataRow"] [class*="MetadataText"], [class*="metadata-row"] [class*="metadata-text"]');
     const channel = (channelEl?.textContent || '').trim();
-    return { id, title, channel, handle, isShort: href.startsWith('/shorts/'), ...cardTiming(el) };
+    return { id, title, channel, handle, isShort: href.startsWith('/shorts/'), progress: youtubeProgress(el), ...cardTiming(el) };
+  }
+
+  // ---- How much of each video you've watched ----------------------------------------------
+  // YouTube's red progress bar (when signed in), plus OneClickYT's own record of every video
+  // played in this browser. The record is written only when a 10 % step is crossed.
+  const WATCHED_LIMIT = 3000;
+  let watched = {}; // videoId -> percent (0–100)
+  chrome.storage.local.get('watchedPct').then(({ watchedPct = {} }) => { watched = watchedPct; scheduleScan(); });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.watchedPct) {
+      watched = changes.watchedPct.newValue || {};
+      if (settings.hideWatched) {
+        filterState.version += 1;
+        scheduleScan();
+      }
+    }
+  });
+
+  let watchedSaving = null;
+  function recordWatched() {
+    const video = getVideo();
+    const id = currentVideoId();
+    if (!video || !id || isAdShowing() || !(video.duration > 0)) return;
+    const percent = Math.min(100, Math.round((video.currentTime / video.duration) * 100));
+    const step = (p) => Math.floor(p / 10);
+    if (step(percent) <= step(watched[id] ?? -10)) return;
+    watched[id] = percent;
+    clearTimeout(watchedSaving);
+    watchedSaving = setTimeout(async () => {
+      const { watchedPct = {} } = await chrome.storage.local.get('watchedPct');
+      // Keep the most recent entries (object insertion order).
+      delete watchedPct[id];
+      watchedPct[id] = Math.max(percent, watched[id] || 0);
+      const ids = Object.keys(watchedPct);
+      if (ids.length > WATCHED_LIMIT) ids.slice(0, ids.length - WATCHED_LIMIT).forEach((old) => delete watchedPct[old]);
+      chrome.storage.local.set({ watchedPct });
+    }, 1000);
+  }
+  document.addEventListener('timeupdate', (event) => { if (event.target === getVideo()) recordWatched(); }, true);
+
+  function youtubeProgress(el) {
+    const bar = el.querySelector('ytd-thumbnail-overlay-resume-playback-renderer #progress, [class*="ProgressBarSegment"], [class*="progress-bar-segment"]');
+    const width = bar?.style?.width || '';
+    return width.endsWith('%') ? Number.parseFloat(width) : null;
   }
 
   // Length and age limits apply to suggestions (home feed and the watch sidebar), not to search.
   const onSuggestions = () => location.pathname === '/' || location.pathname === '/watch' || location.pathname.startsWith('/feed/');
   const LENGTH_RULE = { id: 'length' };
   const AGE_RULE = { id: 'age' };
+  const WATCHED_RULE = { id: 'watched' };
   function timingHit(card) {
     if (!onSuggestions()) return null;
+    if (settings.hideWatched > 0 && Math.max(card.progress ?? 0, watched[card.id] ?? 0) >= settings.hideWatched) return { rule: WATCHED_RULE };
     if (settings.blockMinLength > 0 && card.duration !== null && card.duration < settings.blockMinLength) return { rule: LENGTH_RULE };
     if (settings.blockMaxAge > 0 && card.ageDays !== null && card.ageDays > settings.blockMaxAge) return { rule: AGE_RULE };
     return null;
@@ -1034,7 +1088,7 @@ if (!globalThis.__oneClickYTContent) {
 
   function scanCards() {
     scanTimer = null;
-    const hasTiming = settings.blockMinLength > 0 || settings.blockMaxAge > 0;
+    const hasTiming = settings.blockMinLength > 0 || settings.blockMaxAge > 0 || settings.hideWatched > 0;
     const paused = filterPaused() || (!filterState.matchers.length && !hasTiming);
     const seen = new Set();
     for (const el of document.querySelectorAll(CARD_SELECTOR)) {
@@ -1049,7 +1103,7 @@ if (!globalThis.__oneClickYTContent) {
       }
       const card = cardInfo(el);
       // YouTube recycles card elements: re-check whenever the content changes.
-      const signature = `${filterState.version}|${card.id}|${card.title}|${card.channel}|${card.handle}|${card.duration}|${card.ageDays}|${location.pathname}`;
+      const signature = `${filterState.version}|${card.id}|${card.title}|${card.channel}|${card.handle}|${card.duration}|${card.ageDays}|${card.progress}|${location.pathname}`;
       if (filterState.signatures.get(host) === signature) continue;
       filterState.signatures.set(host, signature);
       const hit = (card.title || card.id ? filterState.matchers.find((m) => m.test(card)) : null) || timingHit(card);
@@ -1409,6 +1463,114 @@ if (!globalThis.__oneClickYTContent) {
     };
   }
 
+  // ---- Playlist planner ----------------------------------------------------------------------
+  // Reads the playlist on screen: the panel next to a video, or a playlist page.
+  function badgeSeconds(el) {
+    for (const badge of el.querySelectorAll('ytd-thumbnail-overlay-time-status-renderer, yt-thumbnail-badge-view-model, badge-shape')) {
+      const match = badge.textContent.match(/\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/);
+      if (match) return parseDuration(match[0]);
+    }
+    return null;
+  }
+
+  const idFromHref = (href) => (href || '').match(/[?&]v=([\w-]{11})/)?.[1] || '';
+
+  function getPlaylist() {
+    const list = new URLSearchParams(location.search).get('list');
+    if (!list) return { ok: true, playlist: null };
+    let rows = [];
+    let title = '';
+    let total = 0;
+    let position = 0;
+    if (location.pathname === '/watch') {
+      const panel = [...document.querySelectorAll('ytd-playlist-panel-renderer')].find((p) => p.querySelector('ytd-playlist-panel-video-renderer'));
+      if (!panel) return { ok: true, playlist: null };
+      rows = [...panel.querySelectorAll('ytd-playlist-panel-video-renderer')];
+      title = (panel.querySelector('#header-description h3, .title')?.textContent || '').trim();
+      // "3 / 10" lives in .index-message; YouTube renders it twice, so read one element only.
+      const counter = (panel.querySelector('span.index-message, .index-message')?.textContent || '').match(/(\d+)\s*\/\s*([\d,]+)/);
+      position = counter ? Number(counter[1]) : 0;
+      total = counter ? Number(counter[2].replace(/,/g, '')) : rows.length;
+    } else if (location.pathname === '/playlist') {
+      const browse = document.querySelector('ytd-browse[page-subtype="playlist"]') || document;
+      rows = [...browse.querySelectorAll('ytd-playlist-video-renderer, yt-lockup-view-model')]
+        .filter((row) => row.querySelector('a[href*="list="]'));
+      const header = browse.querySelector('ytd-playlist-header-renderer, yt-page-header-view-model');
+      title = (header?.querySelector('h1')?.textContent || document.title.replace(/ - YouTube$/, '')).trim();
+      const count = (header?.textContent || '').match(/([\d,]+)\s+videos?/i);
+      total = count ? Number(count[1].replace(/,/g, '')) : rows.length;
+    } else {
+      return { ok: true, playlist: null };
+    }
+    const items = rows.map((row) => {
+      const link = row.querySelector('a#wc-endpoint, a#video-title, a[href*="/watch?v="]');
+      const id = idFromHref(link?.getAttribute('href'));
+      return {
+        id,
+        title: (row.querySelector('#video-title, h3')?.textContent || '').trim().slice(0, 120),
+        duration: badgeSeconds(row),
+        watched: Math.max(youtubeProgress(row) ?? 0, watched[id] ?? 0),
+        current: row.hasAttribute('selected') || (id && id === currentVideoId() && location.pathname === '/watch')
+      };
+    });
+    if (!position) position = items.findIndex((item) => item.current) + 1;
+    return { ok: true, playlist: { id: list, title, total: Math.max(total, items.length), position, items } };
+  }
+
+  function openPlaylistItem(index) {
+    const rows = location.pathname === '/watch'
+      ? document.querySelectorAll('ytd-playlist-panel-renderer ytd-playlist-panel-video-renderer')
+      : [...document.querySelectorAll('ytd-playlist-video-renderer, yt-lockup-view-model')].filter((row) => row.querySelector('a[href*="list="]'));
+    const link = rows[index]?.querySelector('a#wc-endpoint, a#video-title, a[href*="/watch?v="]');
+    if (!link) return { ok: false };
+    link.click(); // YouTube's own in-page navigation
+    return { ok: true };
+  }
+
+  // ---- Daily watch time and goal ---------------------------------------------------------------
+  // Wall-clock time while a video plays (ads excluded), per day for the last 30 days.
+  const watchTime = { pending: 0, today: 0, day: today(), nextReminder: 0 };
+  chrome.storage.local.get(['watchTime', 'goalReminder']).then(({ watchTime: stored = {}, goalReminder = {} }) => {
+    watchTime.today = stored.days?.[today()] || 0;
+    if (goalReminder.day === today()) watchTime.nextReminder = goalReminder.next || 0;
+  });
+
+  async function flushWatchTime() {
+    const seconds = watchTime.pending;
+    if (seconds < 1) return;
+    watchTime.pending = 0;
+    const { watchTime: stored = {} } = await chrome.storage.local.get('watchTime');
+    const days = stored.days || {};
+    days[today()] = (days[today()] || 0) + seconds;
+    const keep = new Set(Object.keys(days).sort().slice(-30));
+    for (const day of Object.keys(days)) if (!keep.has(day)) delete days[day];
+    watchTime.today = days[today()];
+    await chrome.storage.local.set({ watchTime: { days } });
+  }
+
+  const formatMinutes = (seconds) => {
+    const m = Math.round(seconds / 60);
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+  };
+
+  function checkGoal(video) {
+    if (watchTime.day !== today()) Object.assign(watchTime, { day: today(), today: 0, nextReminder: 0 });
+    const goal = (settings.dailyGoal || 0) * 60;
+    if (!goal) return;
+    const total = watchTime.today + watchTime.pending;
+    const due = Math.max(goal, watchTime.nextReminder);
+    if (total < due) return;
+    // Remind at the goal, then every 30 minutes after it.
+    watchTime.nextReminder = due + 30 * 60;
+    chrome.storage.local.set({ goalReminder: { day: today(), next: watchTime.nextReminder } });
+    if (settings.goalAction === 'pause') {
+      video.pause();
+      showPlayerToast(`Paused · you’ve watched ${formatMinutes(total)} today (goal ${formatMinutes(goal)})`, 'Keep watching', () => video.play());
+    } else {
+      showPlayerToast(`You’ve watched ${formatMinutes(total)} today · your goal is ${formatMinutes(goal)}`, 'Pause', () => video.pause());
+    }
+  }
+
   // ---- Transcript ---------------------------------------------------------------------------
   const transcriptCache = new Map(); // `${videoId}|${lang}|${kind}` -> result
   async function getTranscript({ lang, kind } = {}) {
@@ -1550,7 +1712,10 @@ if (!globalThis.__oneClickYTContent) {
   async function getState() {
     const video = getVideo();
     if (!video) {
-      return { ok: true, hasVideo: false, hiddenHere: hiddenOnPage(), peek: document.documentElement.hasAttribute('data-ocyt-peek') };
+      return {
+        ok: true, hasVideo: false, hiddenHere: hiddenOnPage(), peek: document.documentElement.hasAttribute('data-ocyt-peek'),
+        hasPlaylist: location.pathname === '/playlist' && new URLSearchParams(location.search).has('list')
+      };
     }
     const player = (await callPlayer('getState')) || {};
     const baseVolume = Number.isFinite(player.volume) ? player.volume : Math.round(video.volume * 100);
@@ -1588,6 +1753,8 @@ if (!globalThis.__oneClickYTContent) {
       commentsHidden: hiddenComments(),
       peek: document.documentElement.hasAttribute('data-ocyt-peek'),
       focusActive: globalThis.OneClickSchedule?.isActive(settings.focusSchedule) ?? true,
+      watchedToday: Math.round(watchTime.today + watchTime.pending),
+      hasPlaylist: new URLSearchParams(location.search).has('list'),
       channel: { ...watchChannel(), name: watchChannel().name || player.author || '' }
     };
   }
@@ -1612,7 +1779,7 @@ if (!globalThis.__oneClickYTContent) {
     }
     if (changes.focus) applyFocus();
     if (changes.focusSchedule) applyFocus();
-    if (changes.blockRules || changes.blockOn || changes.blockComments || changes.blockMinLength || changes.blockMaxAge) {
+    if (changes.blockRules || changes.blockOn || changes.blockComments || changes.blockMinLength || changes.blockMaxAge || changes.hideWatched) {
       buildMatchers();
       scanCards();
     }
@@ -1665,6 +1832,12 @@ if (!globalThis.__oneClickYTContent) {
     command: ({ name }) => runCommand(name),
     setPeek: ({ value }) => setPeek(value),
     playClips: (request) => playClips(request),
+    getPlaylist,
+    openPlaylistItem: ({ index }) => openPlaylistItem(Number(index)),
+    flushWatchTime: async () => {
+      await flushWatchTime();
+      return { ok: true };
+    },
     stopClips: () => {
       stopReel();
       return { ok: true };

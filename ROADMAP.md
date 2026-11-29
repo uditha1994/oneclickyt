@@ -36,6 +36,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Side panel workspace | YT SideNotes | **v1.7** |
 | Hide by length / age, filter comments | BlockTube, Unhook | **v1.8** |
 | Focus on a schedule | Unhook (paid), LeechBlock | **v1.8** |
+| Hide watched, playlist length | Enhancer, YT Playlist Duration | **v1.9** |
+| Daily watch-time limit | YouTube "Take a break", StayFocusd | **v1.9** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -111,12 +113,19 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 3. **Focus schedule**: focus mode only on chosen days and hours (presets, custom times, overnight windows), shared logic
    in `schedule.js`, re-checked every 30 s.
 
+## v1.9 — built now (Watch with intent)
+1. **Hide watched videos** from suggestions: YouTube's progress bar (signed in) plus OneClickYT's own record of how much
+   of each video you played (saved in 10 % steps, last 3,000 videos). "Watched" (90 %+) or "Half or more".
+2. **Playlist planner**: total and remaining length (unloaded videos estimated from the average), time at a chosen
+   speed, a daily pace to finish by a date, and a clickable list. Works next to a video and on playlist pages.
+3. **Daily watch-time goal**: wall-clock watching per day (ads excluded, 30 days kept), a ring and 7-day bars in the
+   popup, and an in-player reminder at the goal and every 30 minutes after — or an automatic pause.
+
 ## Next
-- **Hide watched videos** from Home and the sidebar (the red progress bar on the thumbnail), with a "half-watched" option.
-- **Playlist planner**: total length of a playlist and how long it takes at your speed, with "finish by" pacing.
-- **Daily watch-time goal**: a gentle reminder in the player when today's time passes the goal.
+- **Highlight filter**: mark (instead of hide) videos whose title matches words you care about.
+- **Obsidian / Notion-ready export** of a whole video: notes, clips and transcript in one Markdown file.
+- **Weekly report**: the channels and topics you watched most, from your own watch time.
 
 ## Later
 - **AI summary and questions** from the transcript (needs an API key or a local model).
-- **Notion / Obsidian sync** for notes and clips.
-- **Positive filter**: highlight (not just hide) videos matching words you care about.
+- **Live sync to Notion / Obsidian** (needs their APIs or a local vault folder).
