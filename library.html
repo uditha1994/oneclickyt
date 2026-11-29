@@ -24,6 +24,7 @@
     <symbol id="i-loop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2.5l3 3-3 3"/><path d="M4 11.5v-1a5 5 0 0 1 5-5h11M7 21.5l-3-3 3-3"/><path d="M20 12.5v1a5 5 0 0 1-5 5H4"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3.5-3.5a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.5 3.5a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
     <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18.5z"/></symbol>
+    <symbol id="i-review" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="13" height="15" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v12"/><path d="M8 13l2 2 4-4"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h10l4 4v13H5z"/><path d="M14.5 3.5v4.5H19M8.5 12.5h7M8.5 16h5"/></symbol>
   </svg>
 
@@ -39,6 +40,7 @@
         <kbd>/</kbd>
       </label>
       <div class="top-actions">
+        <button type="button" class="btn review-btn" id="review-open" hidden><svg><use href="#i-review"/></svg><span class="label">Review</span><em id="review-count">0</em></button>
         <button type="button" class="btn ghost sync" id="sync" aria-pressed="false" title="Sync notes across computers signed in to this Chrome profile"><svg><use href="#i-cloud"/></svg><span class="label" id="sync-label">Sync off</span></button>
         <select id="sort" aria-label="Sort videos">
           <option value="recent">Recently updated</option>
@@ -75,8 +77,36 @@
     <p id="empty-text">Open a YouTube video, then press <kbd>N</kbd> in the OneClickYT popup to write a note, or <kbd id="bookmark-keys">Alt+Shift+B</kbd> anywhere in Chrome to bookmark the moment.</p>
   </section>
 
+  <dialog class="review" id="review" aria-labelledby="review-title">
+    <header class="review-head">
+      <h2 id="review-title">Review</h2>
+      <span class="review-progress" id="review-progress"></span>
+      <button type="button" class="icon-btn" id="review-close" aria-label="Close review"><svg><use href="#i-x"/></svg></button>
+    </header>
+    <div class="review-bar"><i id="review-bar"></i></div>
+    <article class="review-card" id="review-card">
+      <a class="review-video" id="review-video" target="_blank" rel="noopener">
+        <img id="review-thumb" alt="">
+        <span><b id="review-video-title"></b><small id="review-video-channel"></small></span>
+      </a>
+      <a class="time" id="review-time" target="_blank" rel="noopener"></a>
+      <p class="review-text" id="review-text"></p>
+    </article>
+    <div class="review-actions" id="review-actions">
+      <button type="button" class="btn ghost" data-grade="again" title="See it again tomorrow (1)">Again <kbd>1</kbd><small>tomorrow</small></button>
+      <button type="button" class="btn" data-grade="good" title="I remember it (2)">Got it <kbd>2</kbd><small id="review-next">in 1 day</small></button>
+      <button type="button" class="btn ghost" data-grade="retire" title="Stop reviewing this note (3)">Done with it <kbd>3</kbd><small>no more reviews</small></button>
+    </div>
+    <div class="review-done" id="review-done" hidden>
+      <div class="empty-mark"><svg><use href="#i-review"/></svg></div>
+      <h3>All caught up</h3>
+      <p id="review-done-text">Come back tomorrow for the next ones.</p>
+    </div>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-action" hidden>Undo</button></div>
 
+  <script src="scripts/review.js"></script>
   <script src="scripts/library.js"></script>
 </body>
 </html>
