@@ -85,6 +85,14 @@ const el = {
   globalKeysHint: $('#global-keys-hint'),
   shortcutsEdit: $('#shortcuts-edit'),
   openLibrary: $('#open-library'),
+  clipSave: $('#clip-save'),
+  noteCompose: $('.note-compose'),
+  selBar: $('#transcript-selbar'),
+  selInfo: $('#sel-info'),
+  selNote: $('#sel-note'),
+  selCopy: $('#sel-copy'),
+  selClear: $('#sel-clear'),
+  transcriptFoot: $('.transcript-foot'),
   memorySwitch: $('#memory-switch'),
   // picture
   filterSliders: $$('[data-filter]'),
@@ -234,7 +242,8 @@ function createPreviewApi() {
       items: [
         { id: 'n1', t: 74, text: 'Rhythm: use a 4px baseline and stick to it' },
         { id: 'n2', t: 251, text: 'Motion should explain state changes, never decorate' },
-        { id: 'n3', t: 298, text: 'Restraint checklist:\n1. one accent colour\n2. one display size' }
+        { id: 'n3', t: 298, text: 'Restraint checklist:\n1. one accent colour\n2. one display size' },
+        { id: 'n4', t: 330, end: 420, text: 'Motion demo — the panel slide' }
       ]
     }
   };
@@ -362,7 +371,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.5.0'
+    version: '1.6.0'
   };
 }
 
@@ -390,6 +399,8 @@ function toast(message, { error = false } = {}) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.toast.classList.remove('show'), error ? 2600 : 1600);
 }
+
+const formatRange = (a, b) => `${formatTime(a)}–${formatTime(b)}`;
 
 function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds || 0));
@@ -757,7 +768,8 @@ function setContentsMode(mode, { focusSearch = false } = {}) {
 // ---------------------------------------------------------------------------
 const transcript = {
   videoId: null, status: 'idle', reason: '', tracks: [], track: -1, lines: [],
-  rows: [], index: -1, follow: true, query: '', hits: [], hit: -1, attempts: 0
+  rows: [], index: -1, follow: true, query: '', hits: [], hit: -1, attempts: 0,
+  selection: null, anchor: null
 };
 
 const TRANSCRIPT_MESSAGES = {
@@ -774,8 +786,10 @@ function savedTrack() {
 function resetTranscript() {
   Object.assign(transcript, {
     videoId: null, status: 'idle', reason: '', tracks: [], track: -1, lines: [],
-    rows: [], index: -1, follow: true, query: '', hits: [], hit: -1, attempts: 0
+    rows: [], index: -1, follow: true, query: '', hits: [], hit: -1, attempts: 0,
+    selection: null, anchor: null
   });
+  renderSelection();
   el.transcriptSearch.value = '';
   el.transcriptList.replaceChildren();
   renderTranscriptState();
@@ -805,6 +819,12 @@ async function loadTranscript(wanted = savedTrack()) {
     transcript.lines = response.lines;
     transcript.status = 'ready';
     renderTranscript();
+    try {
+      if (!localStorage.getItem('oneclickyt-tip-select')) {
+        localStorage.setItem('oneclickyt-tip-select', '1');
+        setTimeout(() => toast('Tip: Shift+click lines to save a passage'), 700);
+      }
+    } catch { /* storage blocked */ }
   } else {
     transcript.lines = [];
     transcript.status = 'error';
@@ -890,7 +910,7 @@ function renderTranscript() {
     const note = document.createElement('button');
     note.type = 'button';
     note.className = 'line-note';
-    note.title = 'Add this line to your notes';
+    note.title = 'Add this line to your notes (Shift+click lines to select several)';
     note.setAttribute('aria-label', `Add the line at ${formatTime(line.start)} to notes`);
     note.innerHTML = '<svg><use href="#i-quote"/></svg>';
     li.append(time, text, note);
@@ -899,6 +919,8 @@ function renderTranscript() {
   });
   el.transcriptList.replaceChildren(fragment);
   transcript.index = -1;
+  transcript.selection = null;
+  renderSelection();
   renderTranscriptProgress(nowTime());
   requestAnimationFrame(() => scrollToLine(transcript.index, 'auto'));
 }
@@ -998,6 +1020,62 @@ function renderHits() {
   el.hitPrev.disabled = el.hitNext.disabled = hits.length < 2;
 }
 
+// ---- Selecting a passage: Shift+click a second line ----------------------------
+const lineEnd = (i) => transcript.lines[i + 1]?.start ?? transcript.lines[i].start + 4;
+
+function selectLines(from, to) {
+  const [a, b] = from <= to ? [from, to] : [to, from];
+  transcript.selection = { from: a, to: b };
+  pauseFollow();
+  renderSelection();
+}
+
+function clearSelection() {
+  if (!transcript.selection) return;
+  transcript.selection = null;
+  renderSelection();
+}
+
+let selectedRows = [];
+function renderSelection() {
+  selectedRows.forEach((row) => row.classList.remove('selected'));
+  selectedRows = [];
+  const selection = transcript.selection;
+  el.selBar.hidden = !selection;
+  el.transcriptFoot.hidden = !!selection;
+  // The "Back to now" pill would cover the selected lines.
+  el.transcriptNow.hidden = !!selection || transcript.follow || transcript.status !== 'ready';
+  if (!selection) return;
+  for (let i = selection.from; i <= selection.to; i += 1) {
+    const row = transcript.rows[i];
+    if (row) {
+      row.classList.add('selected');
+      selectedRows.push(row);
+    }
+  }
+  const count = selection.to - selection.from + 1;
+  const start = transcript.lines[selection.from].start;
+  setText(el.selInfo, `${count} line${count === 1 ? '' : 's'}\n${formatRange(start, Math.ceil(lineEnd(selection.to)))}`);
+}
+
+function selectedText({ stamps }) {
+  const { from, to } = transcript.selection;
+  const lines = transcript.lines.slice(from, to + 1);
+  return stamps
+    ? lines.map((l) => `[${formatTime(l.start)}] ${l.text}`).join('\n')
+    : lines.map((l) => l.text).join(' ');
+}
+
+function saveSelectionAsClip() {
+  if (!transcript.selection) return;
+  const { from, to } = transcript.selection;
+  const start = transcript.lines[from].start;
+  const end = Math.ceil(lineEnd(to));
+  addNote(start, `“${selectedText({ stamps: false })}”`, { end });
+  toast(`Saved as a clip in notes · ${formatRange(start, end)}`);
+  clearSelection();
+}
+
 function transcriptExport({ markdown }) {
   const stamps = el.transcriptStamps.checked;
   const track = transcript.tracks[transcript.track];
@@ -1047,15 +1125,36 @@ function bindTranscript() {
     const target = event.target instanceof Element ? event.target : null;
     const row = target?.closest('.line');
     if (!row) return;
-    const line = transcript.lines[Number(row.dataset.i)];
+    const i = Number(row.dataset.i);
+    const line = transcript.lines[i];
     if (target.closest('.line-note')) {
       addNote(line.start, `“${line.text}”`);
       toast(`Quoted into notes at ${formatTime(line.start)}`);
       return;
     }
+    // Shift+click selects a passage from the last line you clicked (or the current one).
+    if (event.shiftKey) {
+      event.preventDefault();
+      selectLines(transcript.anchor ?? Math.max(0, transcript.index), i);
+      return;
+    }
+    clearSelection();
+    transcript.anchor = i;
     seekTo(line.start);
     transcript.follow = true;
     el.transcriptNow.hidden = true;
+  });
+  el.selNote.addEventListener('click', saveSelectionAsClip);
+  el.selCopy.addEventListener('click', () => {
+    const count = transcript.selection.to - transcript.selection.from + 1;
+    copyText(selectedText({ stamps: el.transcriptStamps.checked }), `Copied ${count} line${count === 1 ? '' : 's'}`);
+  });
+  el.selClear.addEventListener('click', clearSelection);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && transcript.selection && !el.paneTranscript.hidden) {
+      event.preventDefault();
+      clearSelection();
+    }
   });
   ['wheel', 'touchmove'].forEach((type) =>
     el.transcriptList.addEventListener(type, pauseFollow, { passive: true }));
@@ -1320,6 +1419,7 @@ function applyLoop(next) {
   setText(el.loopBText, b === null ? 'Set end' : formatTime(b));
   el.loopA.classList.toggle('set', a !== null);
   el.loopB.classList.toggle('set', b !== null);
+  el.clipSave.disabled = a === null || b === null;
   const mode = loop.repeat ? 'all' : loop.enabled ? 'ab' : 'off';
   el.loopModes.forEach((btn) => setPressed(btn, btn.dataset.loopMode === mode));
   renderLoopRegion();
@@ -1388,7 +1488,8 @@ async function copyText(text, message) {
 // ---------------------------------------------------------------------------
 // Timestamped notes (stored per video in chrome.storage.local)
 // ---------------------------------------------------------------------------
-const notes = { key: null, items: [], draftTime: null, resumeAfter: false };
+const notes = { key: null, items: [], draftTime: null, draftEnd: null, resumeAfter: false };
+const NOTE_PLACEHOLDER = 'Type a note… Enter saves, Shift+Enter adds a line';
 
 async function loadNotes(id) {
   notes.key = id ? `notes:${id}` : null;
@@ -1409,13 +1510,22 @@ function renderNotes() {
   const fragment = document.createDocumentFragment();
   for (const note of items) {
     const li = document.createElement('li');
-    li.className = note.bookmark ? 'note bookmark' : 'note';
+    li.className = note.bookmark ? 'note bookmark' : note.end ? 'note clip' : 'note';
     const time = document.createElement('button');
     time.type = 'button';
     time.className = 'note-time';
-    time.textContent = formatTime(note.t);
-    time.title = 'Jump to this moment';
-    time.addEventListener('click', () => seekTo(note.t));
+    if (note.end) {
+      // A clip: its range plays on loop.
+      time.classList.add('range');
+      time.innerHTML = '<svg><use href="#i-loop"/></svg>';
+      time.append(formatRange(note.t, note.end));
+      time.title = 'Play this clip on loop';
+      time.addEventListener('click', () => playClip(note));
+    } else {
+      time.textContent = formatTime(note.t);
+      time.title = 'Jump to this moment';
+      time.addEventListener('click', () => seekTo(note.t));
+    }
     const text = document.createElement('p');
     text.className = 'note-text';
     text.textContent = note.text;
@@ -1464,24 +1574,59 @@ function startDraft() {
 
 function endDraft() {
   notes.draftTime = null;
+  notes.draftEnd = null;
+  el.noteCompose.classList.remove('clip');
+  el.noteInput.placeholder = NOTE_PLACEHOLDER;
   if (notes.resumeAfter) setPaused(false);
   notes.resumeAfter = false;
 }
 
-function addNote(t, text) {
+function addNote(t, text, extra = {}) {
   if (!video.id) return;
-  notes.items.push({ id: crypto.randomUUID(), t: Math.floor(t), text });
+  notes.items.push({ id: crypto.randomUUID(), t: Math.floor(t), text, ...extra });
   saveNotes();
   renderNotes();
 }
 
+const chapterTitleAt = (time) => chapters.list[chapterIndexAt(time)]?.title || '';
+
+// Save the A–B loop as a clip: the note composer opens pinned to the range.
+function startClipDraft() {
+  if (loop.a === null || loop.b === null) {
+    toast('Set A and B first, then save the clip', { error: true });
+    return;
+  }
+  showView('notes');
+  if (notes.resumeAfter) setPaused(false);
+  notes.resumeAfter = false;
+  notes.draftTime = Math.floor(loop.a);
+  notes.draftEnd = Math.ceil(loop.b);
+  setText(el.noteStamp, formatRange(notes.draftTime, notes.draftEnd));
+  el.noteCompose.classList.add('clip');
+  el.noteInput.placeholder = 'Name this clip… Enter saves (or leave blank)';
+  el.noteInput.focus();
+}
+
+async function playClip(note) {
+  await updateLoop({ a: note.t, b: note.end, enabled: true }, () => `Playing clip ${formatRange(note.t, note.end)} on loop`);
+  seekTo(note.t);
+}
+
 function commitNote() {
   const text = el.noteInput.value.trim();
-  if (!text || !video.id) return;
+  const isClip = notes.draftEnd !== null;
+  if ((!text && !isClip) || !video.id) return;
   const t = notes.draftTime ?? Math.floor(nowTime());
-  addNote(t, text);
+  if (isClip) {
+    const end = notes.draftEnd;
+    const chapter = chapterTitleAt(t);
+    addNote(t, text || (chapter ? `Clip · ${chapter}` : 'Clip'), { end });
+    toast(`Clip saved · ${formatRange(t, end)}`);
+  } else {
+    addNote(t, text);
+    toast(`Note pinned at ${formatTime(t)}`);
+  }
   el.noteInput.value = '';
-  toast(`Note pinned at ${formatTime(t)}`);
   endDraft();
 }
 
@@ -1492,7 +1637,8 @@ function notesMarkdown() {
     '',
     `${video.author ? `${video.author} · ` : ''}https://youtu.be/${video.id}`,
     '',
-    ...items.map((n) => `- [${formatTime(n.t)}](${momentLink(n.t)}) ${n.text.replace(/\n/g, '\n  ')}`),
+    ...items.map((n) =>
+      `- [${n.end ? formatRange(n.t, n.end) : formatTime(n.t)}](${momentLink(n.t)}) ${n.text.replace(/\n/g, '\n  ')}`),
     ''
   ].join('\n');
 }
@@ -1521,12 +1667,19 @@ function bindNotes() {
       endDraft();
     }
   });
-  el.noteInput.addEventListener('blur', () => {
-    if (!el.noteInput.value.trim() && notes.draftTime !== null) endDraft();
+  el.noteInput.addEventListener('keydown', (event) => {
+    // Escape on an empty clip draft cancels the clip.
+    if (event.key === 'Escape' && !el.noteInput.value && notes.draftEnd !== null) {
+      event.preventDefault();
+      endDraft();
+    }
   });
-  // Re-pin the draft to the current moment.
+  el.noteInput.addEventListener('blur', () => {
+    if (!el.noteInput.value.trim() && notes.draftTime !== null && notes.draftEnd === null) endDraft();
+  });
+  // Re-pin the draft to the current moment (not for clips, which keep their range).
   el.noteStamp.addEventListener('click', () => {
-    if (notes.draftTime === null) return;
+    if (notes.draftTime === null || notes.draftEnd !== null) return;
     notes.draftTime = Math.floor(nowTime());
     setText(el.noteStamp, formatTime(notes.draftTime));
     el.noteInput.focus();
@@ -1777,6 +1930,7 @@ function bindControls(settings) {
   el.loopB.addEventListener('click', () => setLoopPoint('b'));
   el.loopModes.forEach((btn) => btn.addEventListener('click', () => setLoopMode(btn.dataset.loopMode)));
   el.loopClear.addEventListener('click', () => updateLoop({ clear: true }, () => 'Loop points cleared'));
+  el.clipSave.addEventListener('click', startClipDraft);
   el.frameCopy.addEventListener('click', copyFrame);
   el.frameSave.addEventListener('click', saveFrame);
   el.linkCopy.addEventListener('click', () => {
@@ -1822,6 +1976,7 @@ function bindControls(settings) {
     a: () => setLoopPoint('a'),
     b: () => setLoopPoint('b'),
     s: copyFrame,
+    c: startClipDraft,
     ',': () => jumpChapter(-1),
     '.': () => jumpChapter(1),
     n: () => {
