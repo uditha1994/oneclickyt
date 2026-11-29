@@ -1,6 +1,7 @@
 // Isolated-world content script. Owns the message protocol with the popup,
 // the volume-boost audio graph, and the background features: skip ads, auto HD,
-// sticky / per-channel speed, resume, A–B loop, frame capture and focus mode.
+// sticky / per-channel speed, resume, A–B loop, frame capture, focus mode,
+// smart skipping, transcripts, per-video memory and the global shortcuts.
 // Guarded so a second injection doesn't double-register.
 if (!globalThis.__oneClickYTContent) {
   globalThis.__oneClickYTContent = true;
@@ -13,7 +14,8 @@ if (!globalThis.__oneClickYTContent) {
     focus: { recs: false, comments: false, shorts: false, endcards: false },
     sponsorBlock: false,
     sbCategories: ['sponsor', 'selfpromo', 'interaction'],
-    silenceSkip: false
+    silenceSkip: false,
+    videoMemory: true
   };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const isShorts = () => location.pathname.startsWith('/shorts/');
@@ -32,13 +34,14 @@ if (!globalThis.__oneClickYTContent) {
 
   // ---- Bridge to the MAIN-world player API --------------------------------
   let nextId = 0;
-  function callPlayer(method, ...args) {
+  const callPlayer = (method, ...args) => callPlayerWithin(800, method, ...args);
+  function callPlayerWithin(timeout, method, ...args) {
     return new Promise((resolve) => {
       const id = `${Date.now()}-${nextId++}`;
       const timer = setTimeout(() => {
         window.removeEventListener('oneclickyt:response', onResponse);
         resolve(null);
-      }, 800);
+      }, timeout);
       function onResponse(event) {
         let message;
         try {
@@ -102,6 +105,18 @@ if (!globalThis.__oneClickYTContent) {
       font: 600 12px/1 Roboto, system-ui, sans-serif; color: #fff; cursor: pointer;
       padding: 7px 10px; border: 0; border-radius: 7px; background: #ff3b3f;
     }
+    .oneclickyt-osd {
+      position: absolute; left: 50%; top: 50%; z-index: 71; translate: -50% -50%;
+      padding: 10px 18px; border-radius: 12px; pointer-events: none;
+      font: 600 16px/1.3 Roboto, system-ui, sans-serif; color: #fff; white-space: nowrap;
+      max-width: 80%; overflow: hidden; text-overflow: ellipsis;
+      background: rgb(15 15 18 / .72); box-shadow: 0 8px 24px rgb(0 0 0 / .35);
+      transition: opacity .2s, scale .2s;
+    }
+    .oneclickyt-osd[hidden] { display: block !important; opacity: 0; scale: .94; }
+
+    /* While a transcript loads, captions switch on for a moment: keep them invisible. */
+    html[data-ocyt-cc-quiet] .ytp-caption-window-container { opacity: 0 !important; }
   `;
   (document.head || document.documentElement).appendChild(style);
 
@@ -112,10 +127,18 @@ if (!globalThis.__oneClickYTContent) {
     }
   }
 
+  // In-player toast with one action (Undo, Start over…). A new toast waits for
+  // the current one instead of replacing it, so no Undo is lost.
   let toastTimer = null;
+  let toastActive = false;
+  const toastQueue = [];
   function showPlayerToast(text, actionLabel, onAction) {
     const player = getPlayerEl();
     if (!player) return;
+    if (toastActive) {
+      if (toastQueue.length < 3) toastQueue.push([text, actionLabel, onAction]);
+      return;
+    }
     let toast = player.querySelector('.oneclickyt-toast');
     if (!toast) {
       toast = document.createElement('div');
@@ -123,6 +146,14 @@ if (!globalThis.__oneClickYTContent) {
       toast.hidden = true;
       player.appendChild(toast);
     }
+    const done = () => {
+      if (!toastActive) return;
+      toastActive = false;
+      clearTimeout(toastTimer);
+      toast.hidden = true;
+      const next = toastQueue.shift();
+      if (next) setTimeout(() => showPlayerToast(...next), 350);
+    };
     const label = document.createElement('span');
     label.textContent = text;
     const button = document.createElement('button');
@@ -131,12 +162,30 @@ if (!globalThis.__oneClickYTContent) {
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       onAction();
-      toast.hidden = true;
+      done();
     });
     toast.replaceChildren(label, button);
+    toastActive = true;
     requestAnimationFrame(() => { toast.hidden = false; });
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.hidden = true; }, 7000);
+    toastTimer = setTimeout(done, 7000);
+  }
+
+  // Short on-screen confirmation for global shortcuts, like YouTube's own bezel.
+  let osdTimer = null;
+  function showOsd(text) {
+    const player = getPlayerEl();
+    if (!player) return;
+    let osd = player.querySelector('.oneclickyt-osd');
+    if (!osd) {
+      osd = document.createElement('div');
+      osd.className = 'oneclickyt-osd';
+      osd.hidden = true;
+      player.appendChild(osd);
+    }
+    osd.textContent = text;
+    requestAnimationFrame(() => { osd.hidden = false; });
+    clearTimeout(osdTimer);
+    osdTimer = setTimeout(() => { osd.hidden = true; }, 1100);
   }
 
   const formatTime = (seconds) => {
@@ -316,11 +365,22 @@ if (!globalThis.__oneClickYTContent) {
     if (!video || !id || id === preparedFor || isAdShowing() || !(video.duration > 0)) return;
     preparedFor = id;
     videoStartedAt = Date.now();
+    toastQueue.length = 0;
     resetLoopFor(id);
     loadSegments();
     if (settings.silenceSkip) syncSilenceSkip();
 
-    await maybeResume(video, id);
+    const memory = await restoreMemory(id);
+    if (loop.enabled && loop.videoId === id) {
+      // A restored loop wins over resuming: go straight to the section.
+      if (video.currentTime < loop.a || video.currentTime > loop.b) video.currentTime = loop.a;
+      showPlayerToast(`Loop restored · ${formatTime(loop.a)} → ${formatTime(loop.b)}`, 'Clear', () => setLoop({ clear: true }));
+    } else {
+      await maybeResume(video, id);
+    }
+    if (memory?.filters) {
+      showPlayerToast('Picture settings restored for this video', 'Reset', () => setFilters({ reset: true }));
+    }
 
     let rate = null;
     if (settings.channelSpeed) {
@@ -376,6 +436,9 @@ if (!globalThis.__oneClickYTContent) {
     if (loop.enabled && video && (video.currentTime < loop.a || video.currentTime > loop.b)) {
       video.currentTime = loop.a;
     }
+    rememberForVideo(loop.videoId, {
+      loop: loop.a === null && loop.b === null ? null : { a: loop.a, b: loop.b, enabled: loop.enabled }
+    });
     return { ok: true, loop: { a: loop.a, b: loop.b, enabled: loop.enabled } };
   }
 
@@ -645,7 +708,9 @@ if (!globalThis.__oneClickYTContent) {
   window.addEventListener('pagehide', () => { flushStats(); });
 
   // ---- Video filters ------------------------------------------------------------------
-  const filters = { brightness: 1, contrast: 1, saturate: 1, mirror: false };
+  const DEFAULT_FILTERS = { brightness: 1, contrast: 1, saturate: 1, mirror: false };
+  const filters = { ...DEFAULT_FILTERS };
+  const filtersAreDefault = () => Object.keys(DEFAULT_FILTERS).every((key) => filters[key] === DEFAULT_FILTERS[key]);
 
   function applyFilters() {
     const root = document.documentElement;
@@ -662,9 +727,61 @@ if (!globalThis.__oneClickYTContent) {
       if (change[key] !== undefined) filters[key] = Math.min(2, Math.max(0.3, Number(change[key]) || 1));
     }
     if (change.mirror !== undefined) filters.mirror = !!change.mirror;
-    if (change.reset) Object.assign(filters, { brightness: 1, contrast: 1, saturate: 1, mirror: false });
+    if (change.reset) Object.assign(filters, DEFAULT_FILTERS);
     applyFilters();
+    rememberFiltersSoon();
     return { ok: true, filters: { ...filters } };
+  }
+
+  // ---- Per-video memory: picture settings and loop points --------------------------------
+  // Saved as you change them, restored when the same video opens again.
+  const MEMORY_LIMIT = 300;
+  let memoryWrites = Promise.resolve();
+
+  function rememberForVideo(id, patch) {
+    if (!settings.videoMemory || !id || isShorts()) return;
+    memoryWrites = memoryWrites.then(async () => {
+      const { videoMemory = {} } = await chrome.storage.local.get('videoMemory');
+      const entry = { ...videoMemory[id], ...patch };
+      for (const [key, value] of Object.entries(patch)) if (value === null) delete entry[key];
+      if (entry.filters || entry.loop) {
+        entry.at = Date.now();
+        videoMemory[id] = entry;
+      } else {
+        delete videoMemory[id];
+      }
+      const ids = Object.keys(videoMemory);
+      if (ids.length > MEMORY_LIMIT) {
+        ids.sort((x, y) => videoMemory[x].at - videoMemory[y].at)
+          .slice(0, ids.length - MEMORY_LIMIT)
+          .forEach((old) => delete videoMemory[old]);
+      }
+      await chrome.storage.local.set({ videoMemory });
+    }).catch(() => {});
+  }
+
+  let filterMemoryTimer = null;
+  function rememberFiltersSoon() {
+    const id = currentVideoId();
+    clearTimeout(filterMemoryTimer);
+    filterMemoryTimer = setTimeout(() => {
+      rememberForVideo(id, { filters: filtersAreDefault() ? null : { ...filters } });
+    }, 600);
+  }
+
+  async function restoreMemory(id) {
+    if (!settings.videoMemory || isShorts()) return null;
+    const { videoMemory = {} } = await chrome.storage.local.get('videoMemory');
+    const entry = videoMemory[id] || null;
+    // Picture settings belong to the video they were made for.
+    Object.assign(filters, DEFAULT_FILTERS, entry?.filters);
+    applyFilters();
+    if (entry?.loop && loop.videoId === id) {
+      const { a = null, b = null, enabled = false } = entry.loop;
+      Object.assign(loop, { a, b, enabled: !!enabled && a !== null && b !== null && b > a });
+      syncLoopTimer();
+    }
+    return entry;
   }
 
   // ---- Chapters --------------------------------------------------------------------------
@@ -697,6 +814,109 @@ if (!globalThis.__oneClickYTContent) {
     if (list.length) Object.assign(chapterCache, { id, list });
     return { ok: true, videoId: id, chapters: list };
   }
+
+  // ---- Transcript ---------------------------------------------------------------------------
+  const transcriptCache = new Map(); // `${videoId}|${lang}|${kind}` -> result
+  async function getTranscript({ lang, kind } = {}) {
+    const id = currentVideoId();
+    if (!id) return { ok: false, reason: 'none' };
+    const key = `${id}|${lang || ''}|${kind || ''}`;
+    if (transcriptCache.has(key)) return transcriptCache.get(key);
+    const result = (await callPlayerWithin(12000, 'getTranscript', id, lang ? { lang, kind: kind || '' } : null))
+      || { ok: false, reason: 'error' };
+    if (result.ok) {
+      const track = result.tracks[result.track];
+      transcriptCache.set(key, result);
+      transcriptCache.set(`${id}|${track.lang}|${track.kind}`, result);
+      while (transcriptCache.size > 12) transcriptCache.delete(transcriptCache.keys().next().value);
+    }
+    return result;
+  }
+
+  // ---- Global shortcuts (chrome.commands, routed here by the service worker) ----------------
+  function chapterIndexAt(list, time) {
+    let index = 0;
+    list.forEach((chapter, i) => { if (chapter.start <= time + 0.25) index = i; });
+    return index;
+  }
+
+  async function addBookmark(video) {
+    const id = currentVideoId();
+    const t = Math.floor(video.currentTime);
+    const key = `notes:${id}`;
+    const chapter = chapterCache.id === id && chapterCache.list.length
+      ? chapterCache.list[chapterIndexAt(chapterCache.list, t)] : null;
+    const player = (await callPlayer('getState')) || {};
+    const data = (await chrome.storage.local.get(key))[key] || {};
+    const item = { id: crypto.randomUUID(), t, text: chapter?.title ? `Bookmark · ${chapter.title}` : 'Bookmark', bookmark: true };
+    await chrome.storage.local.set({
+      [key]: {
+        title: player.title || data.title || document.title.replace(/ - YouTube$/, ''),
+        author: player.author || data.author || '',
+        updatedAt: Date.now(),
+        items: [...(data.items || []), item]
+      }
+    });
+    showOsd(`★ Bookmarked ${formatTime(t)}`);
+    return { ok: true, badge: '★' };
+  }
+
+  async function runCommand(name) {
+    const video = getVideo();
+    if (!video || !currentVideoId()) return { ok: false };
+    switch (name) {
+      case 'toggle-play':
+        if (video.paused) await video.play().catch(() => {});
+        else video.pause();
+        showOsd(video.paused ? 'Paused' : 'Playing');
+        return { ok: true, badge: video.paused ? '❚❚' : '▶' };
+      case 'seek-back':
+      case 'seek-forward': {
+        const delta = name === 'seek-back' ? -10 : 10;
+        await seekTo(video.currentTime + delta);
+        showOsd(delta < 0 ? '−10 s' : '+10 s');
+        return { ok: true, badge: delta < 0 ? '-10' : '+10' };
+      }
+      case 'speed-up':
+      case 'speed-down': {
+        const current = silenceFast ? silenceNormalRate : video.playbackRate;
+        const step = name === 'speed-up' ? 0.25 : -0.25;
+        const next = Math.round(Math.min(3, Math.max(0.25, current + step)) * 100) / 100;
+        await setSpeed(next, { remember: true });
+        showOsd(`Speed ${next}×`);
+        return { ok: true, badge: `${next}x` };
+      }
+      case 'next-chapter':
+      case 'prev-chapter': {
+        const { chapters } = await getChapters();
+        if (!chapters.length) {
+          showOsd('No chapters in this video');
+          return { ok: true, badge: '–' };
+        }
+        const time = video.currentTime;
+        let index = chapterIndexAt(chapters, time);
+        if (name === 'next-chapter') index = Math.min(chapters.length - 1, index + 1);
+        else if (time - chapters[index].start < 3) index = Math.max(0, index - 1);
+        await seekTo(chapters[index].start);
+        showOsd(chapters[index].title || `Chapter ${index + 1}`);
+        return { ok: true, badge: String(index + 1) };
+      }
+      case 'add-bookmark':
+        return addBookmark(video);
+      default:
+        return { ok: false };
+    }
+  }
+
+  // Tell the service worker which YouTube tab was used last, so global
+  // shortcuts reach it even while you're working in another tab.
+  function reportActive() {
+    try {
+      chrome.runtime.sendMessage({ type: 'yt:active' }).catch(() => {});
+    } catch { /* extension reloaded */ }
+  }
+  document.addEventListener('playing', (event) => { if (event.target === getVideo()) reportActive(); }, true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && getVideo()) reportActive(); });
 
   // ---- Auto HD -------------------------------------------------------------------
   // Picks the best quality once per video, and never overrides a quality the
@@ -831,6 +1051,8 @@ if (!globalThis.__oneClickYTContent) {
     captureFrame,
     setFilters: (request) => setFilters(request),
     getChapters,
+    getTranscript: ({ lang, kind }) => getTranscript({ lang, kind }),
+    command: ({ name }) => runCommand(name),
     reloadSegments: async () => {
       await loadSegments(true);
       return { ok: true, status: segmentStatus };

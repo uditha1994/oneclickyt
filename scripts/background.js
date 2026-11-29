@@ -1,4 +1,5 @@
-// Service worker: right-click Picture-in-Picture, and SponsorBlock lookups.
+// Service worker: context menus, SponsorBlock lookups, and global keyboard
+// shortcuts routed to the YouTube tab you used last.
 
 // ---- Context menu -------------------------------------------------------------
 // Menus persist across worker restarts, so create them only on install/update.
@@ -10,10 +11,24 @@ chrome.runtime.onInstalled.addListener(() => {
       contexts: ['page', 'video'],
       documentUrlPatterns: ['*://*.youtube.com/*']
     });
+    chrome.contextMenus.create({
+      id: 'oneclickyt-library',
+      title: 'Notes library',
+      contexts: ['action']
+    });
+    chrome.contextMenus.create({
+      id: 'oneclickyt-shortcuts',
+      title: 'Keyboard shortcuts…',
+      contexts: ['action']
+    });
   });
 });
 
+const openLibrary = () => chrome.tabs.create({ url: chrome.runtime.getURL('library.html') });
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'oneclickyt-library') return openLibrary();
+  if (info.menuItemId === 'oneclickyt-shortcuts') return chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
   if (info.menuItemId !== 'oneclickyt-pip' || !tab?.id) return;
   chrome.scripting.executeScript({
     target: { tabId: tab.id },
@@ -76,7 +91,73 @@ async function getSegments(videoId, categories) {
   return result;
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+// ---- Global shortcuts -----------------------------------------------------------
+// Content scripts report when their tab plays, so a shortcut pressed while
+// you're in another tab (writing notes, say) still reaches the video.
+const TABS_KEY = 'ytTabs'; // tabId -> last time it played or was shown
+
+async function markTabActive(tabId) {
+  const { [TABS_KEY]: tabs = {} } = await chrome.storage.session.get(TABS_KEY);
+  tabs[tabId] = Date.now();
+  await chrome.storage.session.set({ [TABS_KEY]: tabs });
+}
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const { [TABS_KEY]: tabs = {} } = await chrome.storage.session.get(TABS_KEY);
+  if (!(tabId in tabs)) return;
+  delete tabs[tabId];
+  await chrome.storage.session.set({ [TABS_KEY]: tabs });
+});
+
+let badgeTimer = null;
+function flashBadge(text, color = '#e3262c') {
+  clearTimeout(badgeTimer);
+  chrome.action.setBadgeBackgroundColor({ color });
+  chrome.action.setBadgeTextColor?.({ color: '#ffffff' });
+  chrome.action.setBadgeText({ text });
+  badgeTimer = setTimeout(() => chrome.action.setBadgeText({ text: '' }), 1400);
+}
+
+const sendCommand = (tabId, name) =>
+  chrome.tabs.sendMessage(tabId, { action: 'command', name }, { frameId: 0 });
+
+chrome.commands.onCommand.addListener(async (name, activeTab) => {
+  const { [TABS_KEY]: tabs = {} } = await chrome.storage.session.get(TABS_KEY);
+  // The active tab first (when it is YouTube), then the most recently used ones.
+  const candidates = Object.entries(tabs)
+    .sort((a, b) => b[1] - a[1])
+    .map(([id]) => Number(id));
+  if (activeTab?.id && !candidates.includes(activeTab.id)) candidates.unshift(activeTab.id);
+  else if (activeTab?.id) candidates.sort((a, b) => (b === activeTab.id) - (a === activeTab.id));
+
+  for (const tabId of candidates.slice(0, 6)) {
+    try {
+      const response = await sendCommand(tabId, name);
+      if (response?.ok) {
+        markTabActive(tabId);
+        flashBadge(response.badge || '✓');
+        return;
+      }
+    } catch {
+      // No OneClickYT on that tab (closed, navigated away, or not YouTube).
+      if (tabId in tabs) {
+        delete tabs[tabId];
+        chrome.storage.session.set({ [TABS_KEY]: tabs });
+      }
+    }
+  }
+  flashBadge('?', '#6b6873');
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'yt:active') {
+    if (sender.tab?.id) markTabActive(sender.tab.id);
+    return false;
+  }
+  if (message?.type === 'open:library') {
+    openLibrary();
+    return false;
+  }
   if (message?.type !== 'sponsorblock:segments') return false;
   getSegments(message.videoId, message.categories)
     .then(sendResponse)
