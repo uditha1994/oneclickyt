@@ -43,7 +43,9 @@ const el = {
   reviewActions: $('#review-actions'),
   reviewDone: $('#review-done'),
   reviewDoneText: $('#review-done-text'),
-  grades: [...document.querySelectorAll('[data-grade]')]
+  grades: [...document.querySelectorAll('[data-grade]')],
+  clozeToggle: $('#cloze-toggle'),
+  reviewReveal: $('#review-reveal')
 };
 
 const NOTE_KEY = /^notes:([\w-]{6,20})$/;
@@ -124,7 +126,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.11.0'
+    version: '1.12.0'
   };
 }
 
@@ -586,7 +588,35 @@ async function restore(file) {
 // ---------------------------------------------------------------------------
 // Spaced review: one note at a time; Again / Got it / Done with it
 // ---------------------------------------------------------------------------
-const reviewSession = { items: [], index: 0, done: 0, state: {}, log: null };
+const reviewSession = { items: [], index: 0, done: 0, state: {}, log: null, cloze: null };
+
+// Quiz me: blank out one key word (the longest uncommon one) in notes of four words or more.
+const CLOZE_STOP = new Set(('about after again also because before being could every first great other really should ' +
+  'something their there these thing things think those through where which while would your').split(' '));
+function clozeWord(note) {
+  if (note.bookmark) return null;
+  const words = note.text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu) || [];
+  if (words.length < 4) return null;
+  const candidates = words.filter((w) => (w.length >= 5 || /\d/.test(w)) && !CLOZE_STOP.has(w.toLowerCase()));
+  return candidates.sort((a, b) => b.length - a.length)[0] || null;
+}
+
+function renderReviewText(note, reveal) {
+  const word = el.clozeToggle.checked ? clozeWord(note) : null;
+  reviewSession.cloze = word && !reveal ? word : null;
+  el.reviewReveal.hidden = !word || reveal;
+  if (!word) {
+    el.reviewText.textContent = note.text;
+    return;
+  }
+  const at = note.text.indexOf(word);
+  const blank = document.createElement('span');
+  blank.className = reveal ? 'cloze shown' : 'cloze';
+  // Until revealed, keep the word's width but not its letters (so screen readers can't read it either).
+  blank.textContent = reveal ? word : '\u2007'.repeat(Math.min(word.length, 16));
+  if (!reveal) blank.setAttribute('aria-label', 'hidden word');
+  el.reviewText.replaceChildren(note.text.slice(0, at), blank, note.text.slice(at + word.length));
+}
 
 async function refreshReviewButton() {
   const all = await store.getAll();
@@ -627,7 +657,7 @@ function showReviewCard() {
   el.reviewVideoChannel.textContent = record.author || '';
   el.reviewTime.href = watchUrl(videoId, note.t);
   el.reviewTime.replaceChildren(...(note.end ? [icon('loop')] : note.bookmark ? [icon('star')] : []), timeLabel(note));
-  el.reviewText.textContent = note.text;
+  renderReviewText(note, false);
   const days = OneClickReview.nextInterval(reviewSession.state[item.key]);
   el.reviewNext.textContent = `in ${plural(days, 'day')}`;
   el.grades.find((b) => b.dataset.grade === 'good')?.focus();
@@ -720,7 +750,23 @@ async function toggleSync() {
     refreshReviewButton();
   });
   el.grades.forEach((btn) => btn.addEventListener('click', () => gradeReview(btn.dataset.grade)));
+  const reveal = () => {
+    const item = reviewSession.items[reviewSession.index];
+    if (item) renderReviewText(item.note, true);
+  };
+  el.reviewReveal.addEventListener('click', reveal);
+  try { el.clozeToggle.checked = localStorage.getItem('oneclickyt-cloze') !== 'off'; } catch { /* storage blocked */ }
+  el.clozeToggle.addEventListener('change', () => {
+    try { localStorage.setItem('oneclickyt-cloze', el.clozeToggle.checked ? 'on' : 'off'); } catch { /* storage blocked */ }
+    const item = reviewSession.items[reviewSession.index];
+    if (item) renderReviewText(item.note, false);
+  });
   el.review.addEventListener('keydown', (event) => {
+    if (event.key === ' ' && reviewSession.cloze && !(event.target instanceof HTMLInputElement)) {
+      event.preventDefault();
+      reveal();
+      return;
+    }
     const grade = { 1: 'again', 2: 'good', 3: 'retire' }[event.key];
     if (grade && !el.reviewActions.hidden) {
       event.preventDefault();
