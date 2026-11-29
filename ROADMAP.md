@@ -38,6 +38,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Focus on a schedule | Unhook (paid), LeechBlock | **v1.8** |
 | Hide watched, playlist length | Enhancer, YT Playlist Duration | **v1.9** |
 | Daily watch-time limit | YouTube "Take a break", StayFocusd | **v1.9** |
+| Highlight videos you care about | BlockTube (no), PocketTube | **v1.10** |
+| Obsidian / Notion page export | YT SideNotes, Glasp | **v1.10** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -121,10 +123,18 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 3. **Daily watch-time goal**: wall-clock watching per day (ads excluded, 30 days kept), a ring and 7-day bars in the
    popup, and an in-player reminder at the goal and every 30 minutes after — or an automatic pause.
 
+## v1.10 — built now (Make it yours)
+1. **Highlight filter**: words, phrases or `@channels` get a yellow ring and a "★ word" label on matching thumbnails
+   (hiding always wins). Added from the ★ type in the Hidden sheet or "Highlight this channel" in the ⊘ menu.
+2. **Export a whole video** as one Markdown page: properties (Obsidian), chapters, notes, clips with embed links, and
+   the transcript (a collapsed callout in Obsidian, a section in plain Markdown). Also per video from the library.
+3. **Weekly report** in the watch-time sheet: top channels, topics (words shared by several videos first), and the
+   change versus the previous week, from a per-video watch log kept for 30 days.
+
 ## Next
-- **Highlight filter**: mark (instead of hide) videos whose title matches words you care about.
-- **Obsidian / Notion-ready export** of a whole video: notes, clips and transcript in one Markdown file.
-- **Weekly report**: the channels and topics you watched most, from your own watch time.
+- **Reading mode**: the transcript as a clean article next to the video, with highlights you can save as notes.
+- **Spaced review**: bring back your notes and clips a few days later, like flashcards.
+- **Keyboard-only mode for the side panel**: every control reachable without the mouse, with a command palette.
 
 ## Later
 - **AI summary and questions** from the transcript (needs an API key or a local model).

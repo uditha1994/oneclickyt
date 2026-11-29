@@ -104,7 +104,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.9.0'
+    version: '1.10.0'
   };
 }
 
@@ -345,9 +345,14 @@ function renderCard(video, items, pattern) {
       toast('Clipboard blocked');
     }
   });
+  const page = button('Download as a page (Obsidian / Notion)', 'download');
+  page.addEventListener('click', () => {
+    download(videoPage(video), `${(video.title || 'video').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80)}.md`, 'text/markdown');
+    toast(`Saved “${video.title}” as a page`);
+  });
   const remove = button('Delete all notes for this video', 'trash', { title: 'Delete all notes for this video' });
   remove.addEventListener('click', () => deleteVideo(video));
-  actions.append(copy, remove);
+  actions.append(copy, page, remove);
   head.append(thumb, meta, actions);
 
   const list = document.createElement('ol');
@@ -487,6 +492,22 @@ function videoMarkdown(video) {
 }
 
 const today = () => new Date().toLocaleDateString('en-CA');
+
+// One video as a standalone Markdown page with Obsidian properties (Notion ignores them).
+function videoPage(video) {
+  const quote = (text) => `"${String(text || '').replace(/"/g, '\\"')}"`;
+  const plain = video.items.filter((n) => !n.end);
+  const clips = video.items.filter((n) => n.end);
+  return [
+    '---', `title: ${quote(video.title)}`, `channel: ${quote(video.author)}`,
+    `url: https://www.youtube.com/watch?v=${video.id}`, `saved: ${today()}`, 'tags: [youtube]', '---', '',
+    `# ${video.title}`, '', `[▶ Watch on YouTube](${shortUrl(video.id)})${video.author ? ` · ${video.author}` : ''}`, '',
+    ...(plain.length ? ['## Notes', '', ...plain.map((n) =>
+      `- [${formatTime(n.t)}](${shortUrl(video.id, n.t)}) ${n.bookmark ? '★ ' : ''}${n.text.replace(/\n/g, '\n  ')}`), ''] : []),
+    ...(clips.length ? ['## Clips', '', ...clips.map((n) =>
+      `- [${timeLabel(n)}](${shortUrl(video.id, n.t)}) ${n.text} · [play clip](https://www.youtube.com/embed/${video.id}?start=${Math.floor(n.t)}&end=${Math.ceil(n.end)}&autoplay=1)`), ''] : [])
+  ].join('\n');
+}
 
 function exportMarkdown() {
   const list = visibleVideos().map(({ video }) => video);

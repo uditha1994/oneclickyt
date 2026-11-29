@@ -107,7 +107,7 @@
     <!-- Content filter: channels, words and videos hidden everywhere on YouTube -->
     <div class="sheet block-sheet" id="block-sheet" popover aria-labelledby="block-title">
       <div class="sheet-head">
-        <h2 id="block-title">Hide from YouTube</h2>
+        <h2 id="block-title">Hide or highlight</h2>
         <button type="button" class="switch" role="switch" id="block-switch" aria-checked="true" aria-label="Hide matching videos"></button>
       </div>
       <p class="block-stats" id="block-stats">Nothing hidden yet</p>
@@ -119,6 +119,7 @@
         <div class="seg" role="group" aria-label="Type">
           <button type="button" class="seg-btn" data-block-type="keyword" aria-pressed="true" title="Hide videos whose title has this word or phrase">Word</button>
           <button type="button" class="seg-btn" data-block-type="channel" aria-pressed="false" title="Hide every video from this channel">Channel</button>
+          <button type="button" class="seg-btn star" data-block-type="highlight" aria-pressed="false" title="Highlight (don’t hide) videos with this word, or from this @channel">★</button>
         </div>
         <button type="submit" class="tool-btn add-btn" id="block-add" disabled>Add</button>
       </form>
@@ -213,7 +214,29 @@
       </div>
     </template>
 
-    <!-- Daily watch time -->
+    <!-- Export one video as a Markdown page -->
+    <div class="sheet export-sheet" id="export-sheet" popover aria-labelledby="export-title">
+      <div class="sheet-head">
+        <h2 id="export-title">Export this video</h2>
+        <div class="seg" role="group" aria-label="Format">
+          <button type="button" class="seg-btn" data-export-format="obsidian" aria-pressed="true" title="Properties at the top and a collapsible transcript">Obsidian</button>
+          <button type="button" class="seg-btn" data-export-format="plain" aria-pressed="false" title="Plain Markdown: Notion, Docs, GitHub">Notion / plain</button>
+        </div>
+      </div>
+      <div class="export-parts" role="group" aria-label="Include">
+        <label class="check"><input type="checkbox" data-export-part="notes" checked> Notes <em id="export-notes-count">0</em></label>
+        <label class="check"><input type="checkbox" data-export-part="clips" checked> Clips <em id="export-clips-count">0</em></label>
+        <label class="check"><input type="checkbox" data-export-part="chapters" checked> Chapters <em id="export-chapters-count">0</em></label>
+        <label class="check"><input type="checkbox" data-export-part="transcript"> Transcript</label>
+      </div>
+      <pre class="export-preview" id="export-preview" aria-label="Preview"></pre>
+      <div class="btn-row two">
+        <button type="button" class="tool-btn" id="export-copy"><svg><use href="#i-copy"/></svg> Copy</button>
+        <button type="button" class="tool-btn primary" id="export-download"><svg><use href="#i-download"/></svg> Download .md</button>
+      </div>
+    </div>
+
+    <!-- Daily watch time and the weekly report -->
     <div class="sheet goal-sheet" id="goal-sheet" popover aria-labelledby="goal-title">
       <div class="sheet-head"><h2 id="goal-title">Watch time</h2><span class="readout" id="goal-week">This week 0m</span></div>
       <div class="goal-hero">
@@ -221,6 +244,15 @@
         <div><strong id="goal-today">0m</strong><span id="goal-of">watched today</span></div>
       </div>
       <div class="goal-bars" id="goal-bars" aria-label="Last 7 days"></div>
+      <p class="report-trend" id="report-trend"></p>
+      <section class="report" aria-labelledby="report-channels-label">
+        <h3 id="report-channels-label">Top channels this week</h3>
+        <ol class="report-channels" id="report-channels"></ol>
+      </section>
+      <section class="report" aria-labelledby="report-topics-label">
+        <h3 id="report-topics-label">What you watched about</h3>
+        <div class="report-topics" id="report-topics"></div>
+      </section>
       <div class="planner-row"><span>Daily goal</span>
         <select class="mini-select" id="goal-select">
           <option value="0">No goal</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">1 hour</option>
@@ -454,7 +486,7 @@
           <p class="note-empty" id="note-empty">No notes yet. Each note is pinned to the moment you start typing — click its time to jump back.</p>
           <div class="btn-row two">
             <button type="button" class="tool-btn" id="notes-copy"><svg><use href="#i-copy"/></svg> Copy Markdown</button>
-            <button type="button" class="tool-btn" id="notes-download"><svg><use href="#i-download"/></svg> Download .md</button>
+            <button type="button" class="tool-btn" id="notes-download" popovertarget="export-sheet" title="Notes, clips, chapters and transcript as one Markdown page"><svg><use href="#i-download"/></svg> Export page</button>
           </div>
         </section>
       </div>
