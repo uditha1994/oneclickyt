@@ -444,7 +444,12 @@
 
           <div class="contents-pane" id="pane-chapters">
             <ol class="chapter-list" id="chapter-list" aria-label="Chapters"></ol>
-            <p class="note-empty" id="chapters-empty">This video has no chapters. When it does, you can jump between them and loop one from here.</p>
+            <div class="note-empty chapters-empty" id="chapters-empty">
+              <p>This video has no chapters.</p>
+              <button type="button" class="tool-btn" id="auto-chapters"><svg><use href="#i-bolt"/></svg>Make chapters from the transcript</button>
+              <small id="auto-chapters-note">A rough guide, made on your computer from pauses and topic changes.</small>
+            </div>
+            <p class="auto-chapters-foot" id="auto-chapters-foot" hidden>Made from the transcript — a rough guide. <button type="button" class="link-btn" id="auto-chapters-clear">Remove</button></p>
           </div>
 
           <div class="contents-pane" id="pane-playlist" hidden></div>
@@ -458,7 +463,10 @@
               <button type="button" class="step-btn" id="hit-prev" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled><svg><use href="#i-up"/></svg></button>
               <button type="button" class="step-btn" id="hit-next" aria-label="Next match" title="Next match (Enter)" disabled><svg><use href="#i-down"/></svg></button>
             </div>
-            <p class="read-hint" id="read-hint" hidden>Select any words to save them as a quote</p>
+            <p class="read-hint" id="read-hint" hidden>Select words to save a quote</p>
+            <select class="mini-select dual-select" id="transcript-dual" aria-label="Second language" title="Show a second language under each line" disabled>
+              <option value="">2nd lang</option>
+            </select>
             <button type="button" class="tool-btn square" id="read-toggle" aria-pressed="false" title="Reading mode: the transcript as paragraphs (R)" aria-label="Reading mode"><svg><use href="#i-read"/></svg></button>
             </div>
             <div class="transcript-wrap">

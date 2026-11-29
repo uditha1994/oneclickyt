@@ -914,3 +914,17 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 
 /* Three view buttons plus the language menu must fit one row. */
 #transcript-lang { max-width: 104px; }
+
+/* ---------- Dual-language transcript ---------- */
+.dual-select { width: 76px; flex-shrink: 0; height: 32px; border-radius: 9px; }
+.dual-select:disabled { opacity: .45; }
+.line-alt { grid-column: 2; margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--muted); font-style: italic; }
+.transcript-read p.read-alt {
+  margin-top: -6px; padding-left: 40px; font: italic 13px/1.6 system-ui, sans-serif; color: var(--muted);
+  border-left: 2px solid var(--line); margin-left: 40px; padding-left: 10px;
+}
+
+/* ---------- Auto chapters ---------- */
+.chapters-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.chapters-empty small { font-size: 11px; color: var(--faint); max-width: 240px; }
+.auto-chapters-foot { font-size: 11px; color: var(--faint); text-align: center; }

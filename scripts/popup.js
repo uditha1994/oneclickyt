@@ -125,6 +125,11 @@ const el = {
   goalActions: $$('[data-goal-action]'),
   reportTrend: $('#report-trend'),
   readToggle: $('#read-toggle'),
+  transcriptDual: $('#transcript-dual'),
+  autoChapters: $('#auto-chapters'),
+  autoChaptersNote: $('#auto-chapters-note'),
+  autoChaptersFoot: $('#auto-chapters-foot'),
+  autoChaptersClear: $('#auto-chapters-clear'),
   readHint: $('#read-hint'),
   transcriptRead: $('#transcript-read'),
   readSave: $('#read-save'),
@@ -454,12 +459,19 @@ function createPreviewApi() {
       if (l.a === null || l.b === null) l.enabled = false;
       return { ok: true, loop: { ...l } };
     },
-    getChapters: () => ({ ok: true, videoId: state.videoId, chapters: mode === 'nochapters' ? [] : previewChapters }),
+    getChapters: () => ({ ok: true, videoId: state.videoId, chapters: ['nochapters', 'autochapters'].includes(mode) ? [] : previewChapters }),
     getTranscript: async ({ lang, kind }) => {
       await new Promise((resolve) => setTimeout(resolve, 600));
       if (mode === 'notranscript') return { ok: false, reason: 'none' };
       const i = Math.max(0, previewTracks.findIndex((t) => t.lang === lang && t.kind === (kind || '')));
-      return { ok: true, videoId: state.videoId, tracks: previewTracks, track: i, lines: previewLines };
+      return {
+        ok: true, videoId: state.videoId, tracks: previewTracks, track: i, lines: previewLines,
+        translations: [{ lang: 'si', name: 'Sinhala' }, { lang: 'ta', name: 'Tamil' }, { lang: 'fr', name: 'French' }]
+      };
+    },
+    getSecondTrack: async ({ lang }) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return { ok: true, lines: previewLines.map((line) => ({ start: line.start + 0.3, text: `[${lang}] ${line.text}` })) };
     },
     setFilters: (change) => {
       const f = state.filters;
@@ -515,7 +527,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.11.0'
+    version: '1.12.0'
   };
 }
 
@@ -779,6 +791,11 @@ async function loadChapters(id, attempt = 0) {
   } else if (attempt < 3) {
     // Description-based chapters can appear a moment after the page loads.
     setTimeout(() => loadChapters(id, attempt + 1), 2500);
+  } else {
+    // Still none: use chapters made earlier from this video's transcript, if any.
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(`oneclickyt-autoch-${id}`)); } catch { /* none */ }
+    if (saved?.length) useAutoChapters(saved);
   }
 }
 
@@ -812,6 +829,7 @@ function renderChapters() {
   });
   el.chapterList.replaceChildren(fragment);
   el.chaptersEmpty.hidden = chapters.list.length > 0;
+  el.autoChaptersFoot.hidden = !chapters.list[0]?.auto;
   setText(el.chaptersCount, chapters.list.length ? `–/${chapters.list.length}` : '0');
   el.chapterPrev.disabled = el.chapterNext.disabled = chapters.list.length === 0;
   chapters.index = -1;
@@ -941,7 +959,7 @@ function setContentsMode(mode, { focusSearch = false } = {}) {
 const transcript = {
   videoId: null, status: 'idle', reason: '', tracks: [], track: -1, lines: [],
   rows: [], index: -1, follow: true, query: '', hits: [], hit: -1, attempts: 0,
-  selection: null, anchor: null
+  selection: null, anchor: null, alt: null, translations: []
 };
 
 const TRANSCRIPT_MESSAGES = {
@@ -959,7 +977,7 @@ function resetTranscript() {
   Object.assign(transcript, {
     videoId: null, status: 'idle', reason: '', tracks: [], track: -1, lines: [],
     rows: [], index: -1, follow: true, query: '', hits: [], hit: -1, attempts: 0,
-    selection: null, anchor: null
+    selection: null, anchor: null, alt: null, translations: []
   });
   renderSelection();
   el.transcriptSearch.value = '';
@@ -989,8 +1007,12 @@ async function loadTranscript(wanted = savedTrack()) {
   transcript.track = response?.track ?? -1;
   if (response?.ok) {
     transcript.lines = response.lines;
+    transcript.translations = response.translations || [];
+    transcript.alt = null;
     transcript.status = 'ready';
     renderTranscript();
+    renderDualSelect();
+    if (savedDual()) loadSecondLanguage(savedDual());
     try {
       if (!localStorage.getItem('oneclickyt-tip-select')) {
         localStorage.setItem('oneclickyt-tip-select', '1');
@@ -1086,6 +1108,12 @@ function renderTranscript() {
     note.setAttribute('aria-label', `Add the line at ${formatTime(line.start)} to notes`);
     note.innerHTML = '<svg><use href="#i-quote"/></svg>';
     li.append(time, text, note);
+    if (transcript.alt?.[i]) {
+      const alt = document.createElement('span');
+      alt.className = 'line-alt';
+      alt.textContent = transcript.alt[i];
+      li.append(alt);
+    }
     fragment.append(li);
     return li;
   });
@@ -1210,7 +1238,19 @@ function renderReading() {
   let c = 0;
   let paragraph = null;
   let count = 0;
+  let altParts = [];
+  // In dual-language mode each paragraph is followed by its translation.
+  const flushAlt = () => {
+    if (altParts.length) {
+      const alt = document.createElement('p');
+      alt.className = 'read-alt';
+      alt.textContent = altParts.join(' ');
+      fragment.append(alt);
+    }
+    altParts = [];
+  };
   const startParagraph = (line) => {
+    flushAlt();
     paragraph = document.createElement('p');
     const time = document.createElement('button');
     time.type = 'button';
@@ -1225,6 +1265,7 @@ function renderReading() {
   transcript.lines.forEach((line, i) => {
     let newChapter = false;
     while (c < chapters.list.length && chapters.list[c].start <= line.start + 0.25) {
+      flushAlt();
       const heading = document.createElement('h4');
       heading.textContent = chapters.list[c].title || `Chapter ${c + 1}`;
       fragment.append(heading);
@@ -1239,8 +1280,10 @@ function renderReading() {
     span.textContent = `${line.text} `;
     paragraph.append(span);
     reading.spans[i] = span;
+    if (transcript.alt?.[i]) altParts.push(transcript.alt[i]);
     count += 1;
   });
+  flushAlt();
   el.transcriptRead.replaceChildren(fragment);
   reading.spans[transcript.index]?.classList.add('now');
   requestAnimationFrame(() => scrollReadingTo(transcript.index, 'auto'));
@@ -1412,6 +1455,8 @@ function transcriptExport({ markdown }) {
     if (stamps) {
       const stamp = markdown ? `[${formatTime(line.start)}](${momentLink(line.start)})` : `[${formatTime(line.start)}]`;
       out.push(`${stamp} ${line.text}`);
+      const alt = transcript.alt?.[transcript.lines.indexOf(line)];
+      if (alt) out.push(markdown ? `  *${alt}*` : `  ↳ ${alt}`);
     } else {
       paragraph.push(line.text);
       if (paragraph.length >= 6 && /[.?!]$/.test(line.text)) flush();
@@ -1860,6 +1905,183 @@ function bindGoal(settings) {
   api.getLocal('watchTime').then((stored) => {
     goal.days = stored?.days || {};
     renderWatchToday(Math.max(goal.today, goal.days[new Date().toLocaleDateString('en-CA')] || 0));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Dual-language transcript: a second caption track, or YouTube's machine translation
+// ---------------------------------------------------------------------------
+function savedDual() {
+  try { return JSON.parse(localStorage.getItem('oneclickyt-dual')) || null; } catch { return null; }
+}
+
+function renderDualSelect() {
+  const select = el.transcriptDual;
+  const primary = transcript.tracks[transcript.track];
+  const options = [new Option('2nd lang', '')];
+  const own = transcript.tracks.filter((t, i) => i !== transcript.track && !t.kind);
+  if (own.length) {
+    const group = document.createElement('optgroup');
+    group.label = 'Captions';
+    own.forEach((t) => group.append(new Option(t.name, `track:${t.lang}`)));
+    options.push(group);
+  }
+  if (transcript.translations.length) {
+    const group = document.createElement('optgroup');
+    group.label = 'Translate (YouTube)';
+    // Your browser's language first.
+    const mine = navigator.language.split('-')[0];
+    const list = [...transcript.translations].sort((a, b) => (b.lang === mine) - (a.lang === mine) || a.name.localeCompare(b.name));
+    list.filter((l) => l.lang !== primary?.lang).forEach((l) => group.append(new Option(l.name, `tl:${l.lang}`)));
+    options.push(group);
+  }
+  select.replaceChildren(...options);
+  const saved = savedDual();
+  select.value = saved ? `${saved.mode}:${saved.lang}` : '';
+  if (select.value === '' && saved) select.value = '';
+  select.disabled = options.length < 2;
+}
+
+async function loadSecondLanguage(choice) {
+  const primary = transcript.tracks[transcript.track];
+  const id = transcript.videoId;
+  if (!choice || !primary) {
+    transcript.alt = null;
+    renderTranscript();
+    return;
+  }
+  const request = choice.mode === 'tl'
+    ? { lang: choice.lang, translateFrom: { lang: primary.lang, kind: primary.kind } }
+    : { lang: choice.lang, kind: '' };
+  let response = null;
+  try { response = await api.send('getSecondTrack', request); } catch { /* tab busy */ }
+  if (transcript.videoId !== id) return;
+  if (!response?.ok) {
+    toast('Couldn’t load that language for this video', { error: true });
+    return;
+  }
+  transcript.alt = alignLines(transcript.lines, response.lines);
+  renderTranscript();
+}
+
+// Give each line of the main track the second-language text that starts during it.
+function alignLines(primary, second) {
+  const alt = primary.map(() => []);
+  let p = 0;
+  for (const line of second) {
+    while (p + 1 < primary.length && primary[p + 1].start <= line.start + 0.25) p += 1;
+    alt[p].push(line.text);
+  }
+  return alt.map((parts) => parts.join(' '));
+}
+
+// ---------------------------------------------------------------------------
+// Auto chapters: from pauses and topic changes in the transcript (for videos without any)
+// ---------------------------------------------------------------------------
+const CHAPTER_STOP = new Set(('about after again also and any are because been before being but can come could did does doing ' +
+  'down each even every first from going gonna have here how into just know like little look make many more most much need now ' +
+  'okay one only other our out over really right said same see should some something still such take than that the their them ' +
+  'then there these they thing things think this those through time very want was way well were what when where which while who ' +
+  'why will with would yeah you your actually basically kind lot let talk going get got also whether last another ' +
+  'around maybe quite enough different instead pretty doesn isn aren wasn didn thats theres heres').split(' '));
+
+function autoChapters(lines, duration) {
+  if (lines.length < 12 || !duration) return [];
+  const count = Math.min(12, Math.max(3, Math.round(duration / 240)));
+  const span = duration / count;
+  const starts = [0];
+  // Near each evenly spaced target, cut at the longest pause after a finished sentence.
+  for (let k = 1; k < count; k += 1) {
+    const target = k * span;
+    let best = -1;
+    let bestScore = -Infinity;
+    for (let i = 1; i < lines.length; i += 1) {
+      const distance = Math.abs(lines[i].start - target);
+      if (distance > span * 0.35) continue;
+      const gap = lines[i].start - lines[i - 1].start;
+      const sentence = /[.?!…]["')\]]?$/.test(lines[i - 1].text) ? 2 : 0;
+      const score = gap + sentence - (distance / span) * 3;
+      if (score > bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    }
+    if (best > 0 && lines[best].start - lines[starts.at(-1)].start >= 60) starts.push(best);
+  }
+  // Titles: the words most particular to each part (frequent there, rare elsewhere).
+  const segments = starts.map((from, n) => lines.slice(from, starts[n + 1] ?? lines.length));
+  const counts = segments.map((segment) => {
+    const words = new Map();
+    for (const line of segment) {
+      for (const word of fold(line.text).split(/[^\p{L}\p{M}\p{N}']+/u)) {
+        if (word.length < 4 && !/[^\x00-\x7f]/.test(word)) continue;
+        if (CHAPTER_STOP.has(word) || /^\d+$/.test(word)) continue;
+        words.set(word, (words.get(word) || 0) + 1);
+      }
+    }
+    return words;
+  });
+  const used = new Set();
+  return segments.map((segment, n) => {
+    // Words found in every part say nothing about this one (idf = 0), so they drop out.
+    const scored = [...counts[n]]
+      .map(([word, tf]) => [word, tf * Math.log(segments.length / counts.filter((c) => c.has(word)).length)])
+      .filter(([, score]) => score > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([word]) => word[0].toUpperCase() + word.slice(1));
+    const words = segment[0].text.replace(/^[^\p{L}\p{N}]+/u, '').split(' ').slice(0, 7).join(' ');
+    let title = scored.length >= 2 ? scored.join(' · ') : '';
+    if (!title || used.has(title)) title = words.length > 48 ? `${words.slice(0, 46)}…` : words;
+    used.add(title);
+    return { start: n === 0 ? 0 : segment[0].start, title, auto: true };
+  });
+}
+
+async function makeAutoChapters() {
+  const id = video.id;
+  el.autoChapters.disabled = true;
+  setText(el.autoChaptersNote, 'Reading the transcript…');
+  if (transcript.status !== 'ready' || transcript.videoId !== id) await loadTranscript();
+  el.autoChapters.disabled = false;
+  if (video.id !== id) return;
+  if (transcript.status !== 'ready') {
+    setText(el.autoChaptersNote, 'This video has no transcript to make chapters from.');
+    return;
+  }
+  const list = autoChapters(transcript.lines, clock.duration);
+  if (!list.length) {
+    setText(el.autoChaptersNote, 'The transcript is too short to split into chapters.');
+    return;
+  }
+  try { localStorage.setItem(`oneclickyt-autoch-${id}`, JSON.stringify(list)); } catch { /* storage blocked */ }
+  useAutoChapters(list);
+  toast(`Made ${list.length} chapters from the transcript`);
+}
+
+function useAutoChapters(list) {
+  chapters.list = list;
+  renderChapters();
+  renderSeekMarks(true);
+  if (transcript.status === 'ready') renderTranscript();
+}
+
+function bindAutoChapters() {
+  el.autoChapters.addEventListener('click', makeAutoChapters);
+  el.autoChaptersClear.addEventListener('click', () => {
+    try { localStorage.removeItem(`oneclickyt-autoch-${video.id}`); } catch { /* storage blocked */ }
+    chapters.list = [];
+    renderChapters();
+    renderSeekMarks(true);
+    if (transcript.status === 'ready') renderTranscript();
+    setText(el.autoChaptersNote, 'A rough guide, made on your computer from pauses and topic changes.');
+  });
+  el.transcriptDual.addEventListener('change', () => {
+    const [mode, lang] = el.transcriptDual.value.split(':');
+    const choice = mode ? { mode, lang } : null;
+    try { localStorage.setItem('oneclickyt-dual', choice ? JSON.stringify(choice) : ''); } catch { /* storage blocked */ }
+    loadSecondLanguage(choice);
+    if (choice) toast(`Second language: ${el.transcriptDual.selectedOptions[0].text}`);
   });
 }
 
@@ -3285,6 +3507,7 @@ function bindControls(settings) {
   bindSmart(settings);
   bindTranscript();
   bindReading();
+  bindAutoChapters();
   bindPalette();
   renderGlobalKeys();
   el.shortcutsEdit.addEventListener('click', () => api.openShortcuts());
