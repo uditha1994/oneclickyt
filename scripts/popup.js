@@ -86,6 +86,24 @@ const el = {
   shortcutsEdit: $('#shortcuts-edit'),
   openLibrary: $('#open-library'),
   clipSave: $('#clip-save'),
+  clipsPlay: $('#clips-play'),
+  clipsPlayText: $('#clips-play-text'),
+  panelBtn: $('#panel-btn'),
+  // content filter
+  blockSheet: $('#block-sheet'),
+  blockCount: $('#block-count'),
+  blockSwitch: $('#block-switch'),
+  blockStats: $('#block-stats'),
+  blockChannel: $('#block-channel'),
+  blockChannelText: $('#block-channel-text'),
+  blockForm: $('#block-form'),
+  blockInput: $('#block-input'),
+  blockTypes: $$('[data-block-type]'),
+  blockAdd: $('#block-add'),
+  blockGroups: $('#block-groups'),
+  blockEmpty: $('#block-empty'),
+  blockButton: $('#block-button'),
+  blockPeek: $('#block-peek'),
   noteCompose: $('.note-compose'),
   selBar: $('#transcript-selbar'),
   selInfo: $('#sel-info'),
@@ -153,6 +171,11 @@ let lastVolumeBeforeMute = 100;
 // Tab API. Outside the extension (opening popup.html directly) a mock is used
 // so the UI can be previewed and styled in a normal browser tab.
 // ---------------------------------------------------------------------------
+// Opened as Chrome's side panel (popup.html?panel): stays open and follows the active tab.
+const isPanel = new URLSearchParams(location.search).has('panel');
+if (isPanel) document.documentElement.dataset.panel = '';
+const closePopup = () => { if (!isPanel) window.close(); };
+
 const api = globalThis.chrome?.tabs ? createExtensionApi() : createPreviewApi();
 
 function createExtensionApi() {
@@ -168,8 +191,23 @@ function createExtensionApi() {
 
   return {
     async connect() {
-      [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.url || !/^https?:\/\/([^/]+\.)?youtube\.com\//.test(tab.url)) return 'not-youtube';
+      tab = null;
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!active?.id) return 'not-youtube';
+      // The side panel can't read tab URLs (that would need the "tabs" permission),
+      // so there OneClickYT asks the tab directly: only YouTube tabs answer.
+      if (!active.url) {
+        tab = active;
+        try {
+          await send('ping');
+          return 'ok';
+        } catch {
+          tab = null;
+          return 'not-youtube';
+        }
+      }
+      if (!/^https?:\/\/([^/]+\.)?youtube\.com\//.test(active.url)) return 'not-youtube';
+      tab = active;
       try {
         await send('ping');
       } catch {
@@ -210,15 +248,29 @@ function createExtensionApi() {
       (value === undefined ? chrome.storage.local.remove(key) : chrome.storage.local.set({ [key]: value })),
     openYouTube: () => {
       chrome.tabs.create({ url: 'https://www.youtube.com/' });
-      window.close();
+      closePopup();
     },
     openLibrary: () => {
       chrome.tabs.create({ url: chrome.runtime.getURL('library.html') });
-      window.close();
+      closePopup();
     },
     openShortcuts: () => {
       chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+      closePopup();
+    },
+    async openSidePanel() {
+      // Must run inside the click (a user gesture).
+      const win = await chrome.windows.getCurrent();
+      await chrome.sidePanel.open({ windowId: win.id });
       window.close();
+    },
+    isConnected: () => !!tab,
+    // Side panel: follow tab switches and navigations in this window.
+    onTabChange(listener) {
+      chrome.tabs.onActivated.addListener(listener);
+      chrome.tabs.onUpdated.addListener((_id, info, changed) => {
+        if (changed.active && (info.url || info.status === 'complete')) listener();
+      });
     },
     getCommands: () => chrome.commands.getAll(),
     onLocalChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
@@ -230,8 +282,17 @@ function createExtensionApi() {
 
 function createPreviewApi() {
   const mode = new URLSearchParams(location.search).get('state');
-  const store = { theme: 'system', skipAds: true, autoHD: true };
+  const store = {
+    theme: 'system', skipAds: true, autoHD: true,
+    blockRules: [
+      { id: 'r1', type: 'channel', value: '@clickbaitdaily', name: 'Clickbait Daily' },
+      { id: 'r2', type: 'keyword', value: 'reaction' },
+      { id: 'r3', type: 'keyword', value: 'prank' },
+      { id: 'r4', type: 'video', value: 'dQw4w9WgXcQ', name: 'Never Gonna Give You Up' }
+    ]
+  };
   const local = {
+    blockStats: { day: new Date().toLocaleDateString('en-CA'), today: 37, total: 412, byRule: { r1: 140, r2: 251, r3: 21 } },
     timeSaved: {
       total: { speed: 5420, silence: 1310, sponsor: 905, ads: 290 },
       day: new Date().toLocaleDateString('en-CA'),
@@ -257,7 +318,8 @@ function createPreviewApi() {
     videoId: 'prev1ew', loop: { a: 240, b: 330, enabled: true }, repeat: false,
     silenceFast: false, silenceBlocked: false, segmentStatus: 'ok',
     segments: [{ start: 600, end: 655, category: 'sponsor' }, { start: 1590, end: 1645, category: 'outro' }],
-    filters: { brightness: 1, contrast: 1, saturate: 1, mirror: false }
+    filters: { brightness: 1, contrast: 1, saturate: 1, mirror: false },
+    hiddenHere: 6, peek: false, channel: { handle: '@studionotes', name: 'Studio Notes' }
   };
   const previewChapters = [
     { start: 0, title: 'Intro' }, { start: 95, title: 'Why calm interfaces matter' },
@@ -336,6 +398,10 @@ function createPreviewApi() {
       return { ok: true, filters: { ...f } };
     },
     flushStats: () => ({ ok: true }),
+    flushFilterStats: () => ({ ok: true }),
+    setPeek: ({ value }) => { state.peek = !!value; return { ok: true, peek: state.peek }; },
+    playClips: ({ clips }) => { state.reel = { index: 0, total: clips.length }; return { ok: true, reel: state.reel }; },
+    stopClips: () => { state.reel = null; return { ok: true }; },
     reloadSegments: () => ({ ok: true, status: 'ok' }),
     captureFrame: ({ mode }) => {
       if (mode === 'save') return { ok: true };
@@ -359,6 +425,9 @@ function createPreviewApi() {
     openYouTube: () => window.open('https://www.youtube.com/', '_blank'),
     openLibrary: () => window.open('library.html', '_blank'),
     openShortcuts: () => toast('Opens chrome://extensions/shortcuts'),
+    openSidePanel: () => window.open('popup.html?panel', '_blank', 'width=380,height=900'),
+    isConnected: () => mode !== 'idle',
+    onTabChange: () => {},
     getCommands: async () => [
       { name: '_execute_action', description: '', shortcut: '⌥⇧Y' },
       { name: 'toggle-play', description: 'Play / pause the YouTube video', shortcut: '⌥⇧K' },
@@ -371,7 +440,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.6.0'
+    version: '1.7.0'
   };
 }
 
@@ -395,6 +464,11 @@ let toastTimer;
 function toast(message, { error = false } = {}) {
   el.toast.textContent = message;
   el.toast.classList.toggle('error', error);
+  // Re-show as a popover so the toast sits above any open sheet (top layer, newest on top).
+  if (el.toast.hidePopover) {
+    if (el.toast.matches(':popover-open')) el.toast.hidePopover();
+    el.toast.showPopover();
+  }
   el.toast.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.toast.classList.remove('show'), error ? 2600 : 1600);
@@ -524,6 +598,7 @@ function syncClock(state) {
 }
 
 function render(state) {
+  if (state) renderBlockLive(state);
   if (!state?.hasVideo) {
     showIdle('Pick a video on this page and your controls appear here.', { offerYouTube: false });
     return;
@@ -542,6 +617,7 @@ function render(state) {
     resetTranscript();
   }
   if (!isHeld('loop') && state.loop) applyLoop({ ...state.loop, repeat: !!state.repeat });
+  if (!isHeld('reel')) renderReel(state.reel || null);
 
   setText(el.title, state.title || 'Untitled video');
   el.title.title = state.title || '';
@@ -1350,6 +1426,228 @@ function bindSmart(settings) {
 }
 
 // ---------------------------------------------------------------------------
+// Content filter: hide channels, words and videos everywhere on YouTube
+// ---------------------------------------------------------------------------
+const block = { settings: null, type: 'keyword', autoChannel: false, page: 0, peek: false, channel: null, byRule: {} };
+const fold = (text) => (text || '').normalize('NFKC').toLowerCase().trim();
+// The same channel can come with a handle (home, search) or only a name (sidebar).
+const sameRule = (a, b) => a.type === b.type && (fold(a.value) === fold(b.value)
+  || (a.type === 'channel' && !!fold(a.name) && fold(a.name) === fold(b.name)));
+
+// Accepts a word or phrase, an @handle, or a pasted YouTube channel / video link.
+function parseBlockInput(raw, type) {
+  const text = raw.trim();
+  if (!text) return null;
+  if (/^https?:\/\//i.test(text) || /^(www\.|m\.)?youtu(\.be|be\.com)\//i.test(text)) {
+    try {
+      const url = new URL(/^https?:/i.test(text) ? text : `https://${text}`);
+      if (!/(^|\.)youtube\.com$|^youtu\.be$/.test(url.hostname)) return null;
+      const handle = url.pathname.match(/^\/(@[^/]+)/)?.[1];
+      if (handle) {
+        const name = decodeURIComponent(handle);
+        return { type: 'channel', value: name.toLowerCase(), name };
+      }
+      const id = url.searchParams.get('v')
+        || (url.hostname === 'youtu.be' ? url.pathname.slice(1, 12) : url.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})/)?.[1]);
+      if (id && /^[\w-]{11}$/.test(id)) return { type: 'video', value: id, name: `Video ${id}` };
+    } catch { /* not a URL */ }
+    return null;
+  }
+  if (text.startsWith('@')) return { type: 'channel', value: text.toLowerCase(), name: text };
+  if (type === 'channel') return { type: 'channel', value: text, name: text };
+  return { type: 'keyword', value: text.slice(0, 80) };
+}
+
+function saveBlockRules(list) {
+  block.settings.blockRules = list;
+  api.setSetting('blockRules', list);
+  renderBlock();
+}
+
+function addBlockRule(rule) {
+  const rules = block.settings.blockRules;
+  if (rules.some((r) => sameRule(r, rule))) {
+    toast('Already hidden', { error: true });
+    return false;
+  }
+  saveBlockRules([...rules, { id: crypto.randomUUID().slice(0, 8), at: Date.now(), ...rule }]);
+  return true;
+}
+
+function removeBlockRule(id) {
+  const rule = block.settings.blockRules.find((r) => r.id === id);
+  saveBlockRules(block.settings.blockRules.filter((r) => r.id !== id));
+  if (rule) toast(`Showing ${rule.type === 'keyword' ? `“${rule.value}”` : rule.name || rule.value} again`);
+}
+
+const channelBlocked = (channel) => block.settings.blockRules.some((r) => r.type === 'channel'
+  && ((channel.handle && fold(r.value) === channel.handle) || (channel.name && fold(r.name || r.value) === fold(channel.name))));
+
+function renderBlockLive(state) {
+  block.page = state.hiddenHere || 0;
+  block.peek = !!state.peek;
+  block.channel = state.hasVideo && state.channel?.name ? state.channel : null;
+  if (el.blockSheet.matches(':popover-open')) renderBlockHeader();
+}
+
+function renderBlockHeader() {
+  const { blockOn } = block.settings;
+  setAttr(el.blockSwitch, 'aria-checked', String(!!blockOn));
+  el.blockSheet.classList.toggle('off', !blockOn);
+  const today = block.byRule.today || 0;
+  const parts = [];
+  if (!blockOn) parts.push('Paused — everything shows');
+  else {
+    parts.push(today ? `<b>${today}</b> hidden today` : 'Nothing hidden today');
+    if (block.page) parts.push(`<b>${block.page}</b> on this page`);
+  }
+  // Numbers only, built from our own state: safe to set as HTML.
+  const html = parts.join(' · ');
+  if (el.blockStats.innerHTML !== html) el.blockStats.innerHTML = html;
+  setPressed(el.blockPeek, block.peek);
+  el.blockPeek.disabled = !blockOn;
+  const channel = block.channel;
+  el.blockChannel.hidden = !channel || channelBlocked(channel);
+  if (channel) setText(el.blockChannelText, `Hide channel · ${channel.name}`);
+}
+
+function renderBlock() {
+  const rules = block.settings.blockRules;
+  const count = rules.length;
+  el.blockCount.hidden = count === 0;
+  setText(el.blockCount, String(count));
+  const groups = [
+    ['channel', 'Channels'],
+    ['keyword', 'Words & phrases'],
+    ['video', 'Single videos']
+  ];
+  const fragment = document.createDocumentFragment();
+  for (const [type, label] of groups) {
+    const list = rules.filter((r) => r.type === type);
+    if (!list.length) continue;
+    const group = document.createElement('section');
+    group.className = 'block-group';
+    const h3 = document.createElement('h3');
+    h3.textContent = `${label} · ${list.length}`;
+    const chips = document.createElement('div');
+    chips.className = 'block-chips';
+    for (const rule of [...list].reverse()) {
+      const chip = document.createElement('span');
+      chip.className = 'block-chip';
+      const text = document.createElement('span');
+      text.textContent = rule.type === 'keyword' ? rule.value : rule.name || rule.value;
+      text.title = rule.type === 'channel' && rule.value !== rule.name ? `${rule.name} (${rule.value})` : text.textContent;
+      chip.append(text);
+      const hits = block.byRule[rule.id];
+      if (hits) {
+        const em = document.createElement('em');
+        em.textContent = String(hits);
+        em.title = `Hidden ${hits} video${hits === 1 ? '' : 's'} so far`;
+        chip.append(em);
+      }
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `Stop hiding ${text.textContent}`);
+      remove.innerHTML = '<svg><use href="#i-x"/></svg>';
+      remove.addEventListener('click', () => removeBlockRule(rule.id));
+      chip.append(remove);
+      chips.append(chip);
+    }
+    group.append(h3, chips);
+    fragment.append(group);
+  }
+  el.blockGroups.replaceChildren(fragment);
+  el.blockEmpty.hidden = count > 0;
+  el.blockGroups.hidden = count === 0;
+  renderBlockHeader();
+}
+
+async function refreshBlockStats() {
+  await api.send('flushFilterStats').catch(() => {});
+  const stats = (await api.getLocal('blockStats')) || {};
+  const isToday = stats.day === new Date().toLocaleDateString('en-CA');
+  block.byRule = { ...(stats.byRule || {}), today: isToday ? stats.today || 0 : 0 };
+  renderBlock();
+}
+
+function setBlockType(type) {
+  block.type = type;
+  el.blockTypes.forEach((btn) => setPressed(btn, btn.dataset.blockType === type));
+  el.blockInput.placeholder = type === 'channel' ? 'Channel name, @handle or channel link' : 'A word, @channel, or a YouTube link';
+}
+
+function bindBlock(settings) {
+  block.settings = settings;
+  el.blockButton.checked = settings.blockButton !== false;
+  renderBlock();
+
+  el.blockSheet.addEventListener('toggle', (event) => {
+    if (event.newState !== 'open') return;
+    refreshBlockStats();
+    setTimeout(() => el.blockInput.focus(), 50);
+  });
+  el.blockSwitch.addEventListener('click', () => {
+    settings.blockOn = !settings.blockOn;
+    api.setSetting('blockOn', settings.blockOn);
+    renderBlockHeader();
+    toast(settings.blockOn ? 'Hiding is on' : 'Hiding paused — everything shows');
+  });
+  el.blockTypes.forEach((btn) => btn.addEventListener('click', () => {
+    block.autoChannel = false;
+    setBlockType(btn.dataset.blockType);
+    el.blockInput.focus();
+  }));
+  el.blockInput.addEventListener('input', () => {
+    el.blockAdd.disabled = !el.blockInput.value.trim();
+    // Typing @ means a channel; deleting it goes back to a word.
+    const at = el.blockInput.value.startsWith('@');
+    if (at && block.type !== 'channel') {
+      setBlockType('channel');
+      block.autoChannel = true;
+    } else if (!at && block.autoChannel) {
+      setBlockType('keyword');
+      block.autoChannel = false;
+    }
+  });
+  el.blockForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const rule = parseBlockInput(el.blockInput.value, block.type);
+    if (!rule) {
+      toast('That link isn’t a YouTube channel or video', { error: true });
+      return;
+    }
+    if (!addBlockRule(rule)) return;
+    el.blockInput.value = '';
+    el.blockAdd.disabled = true;
+    if (block.autoChannel) {
+      setBlockType('keyword');
+      block.autoChannel = false;
+    }
+    toast(rule.type === 'keyword' ? `Hiding videos about “${rule.value}”`
+      : rule.type === 'channel' ? `Hiding ${rule.name}` : 'Hiding that video');
+  });
+  el.blockChannel.addEventListener('click', () => {
+    const channel = block.channel;
+    if (!channel) return;
+    if (addBlockRule({ type: 'channel', value: channel.handle || channel.name, name: channel.name })) {
+      toast(`Hiding ${channel.name} everywhere else`);
+    }
+  });
+  el.blockButton.addEventListener('change', () => {
+    settings.blockButton = el.blockButton.checked;
+    api.setSetting('blockButton', settings.blockButton);
+  });
+  el.blockPeek.addEventListener('click', async () => {
+    const next = !block.peek;
+    const response = await command('setPeek', { value: next }, 'Open a YouTube page to peek');
+    if (!response) return;
+    block.peek = response.peek;
+    setPressed(el.blockPeek, block.peek);
+    toast(block.peek ? 'Hidden videos are outlined on the page' : 'Peek off');
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Tabs
 // ---------------------------------------------------------------------------
 function showView(name) {
@@ -1540,10 +1838,25 @@ function renderNotes() {
       renderNotes();
       toast('Note deleted');
     });
-    li.append(time, text, del);
+    const link = document.createElement('button');
+    link.type = 'button';
+    if (note.end) {
+      link.className = 'note-link';
+      link.title = 'Copy a link that plays only this clip';
+      link.setAttribute('aria-label', `Copy a link to the clip ${formatRange(note.t, note.end)}`);
+      link.innerHTML = '<svg><use href="#i-link"/></svg>';
+      link.addEventListener('click', () =>
+        copyText(clipLink(note), `Clip link copied · plays ${formatRange(note.t, note.end)} only`));
+    } else {
+      link.hidden = true;
+    }
+    li.append(time, text, link, del);
     fragment.append(li);
   }
   el.noteList.replaceChildren(fragment);
+  const clipCount = notes.items.filter((n) => n.end).length;
+  el.clipsPlay.hidden = clipCount < 2 && !reelState;
+  if (!reelState) setText(el.clipsPlayText, `Clips ${clipCount}`);
   const count = items.length;
   el.noteEmpty.hidden = count > 0;
   setText(el.notesCount, String(count));
@@ -1605,6 +1918,39 @@ function startClipDraft() {
   el.noteCompose.classList.add('clip');
   el.noteInput.placeholder = 'Name this clip… Enter saves (or leave blank)';
   el.noteInput.focus();
+}
+
+// YouTube's embed player can start and stop at exact seconds, so the link plays just the clip.
+const clipLink = (note) =>
+  `https://www.youtube.com/embed/${video.id}?start=${Math.floor(note.t)}&end=${Math.ceil(note.end)}&autoplay=1`;
+
+// Play every clip of this video back to back.
+let reelState = null;
+function renderReel(reel) {
+  reelState = reel;
+  const playing = !!reel;
+  setPressed(el.clipsPlay, playing);
+  el.clipsPlay.querySelector('use').setAttribute('href', playing ? '#i-stop' : '#i-play');
+  setText(el.clipsPlayText, playing ? `${reel.index + 1}/${reel.total} · Stop` : `Clips ${notes.items.filter((n) => n.end).length}`);
+  el.clipsPlay.hidden = !playing && notes.items.filter((n) => n.end).length < 2;
+}
+
+async function toggleReel() {
+  hold('reel');
+  if (reelState) {
+    if (await command('stopClips')) {
+      renderReel(null);
+      applyLoop({ a: null, b: null, enabled: false });
+      toast('Stopped playing clips');
+    }
+    return;
+  }
+  const clips = notes.items.filter((n) => n.end).sort((x, y) => x.t - y.t);
+  const response = await command('playClips', { clips: clips.map(({ t, end, text }) => ({ t, end, text })) });
+  if (response?.reel) {
+    renderReel(response.reel);
+    toast(`Playing ${clips.length} clips back to back`);
+  }
 }
 
 async function playClip(note) {
@@ -1688,6 +2034,7 @@ function bindNotes() {
   el.notesCopy.addEventListener('click', () => copyText(notesMarkdown(), 'Notes copied as Markdown'));
   el.notesDownload.addEventListener('click', downloadNotes);
   el.openLibrary.addEventListener('click', () => api.openLibrary());
+  el.clipsPlay.addEventListener('click', toggleReel);
 
   // Bookmarks from the global shortcut, or edits in the library, show up live.
   api.onLocalChange((changes) => {
@@ -1883,6 +2230,8 @@ function bindControls(settings) {
   });
 
   el.openYouTube.addEventListener('click', () => api.openYouTube());
+  el.panelBtn.addEventListener('click', () => api.openSidePanel().catch(() =>
+    toast('The side panel needs Chrome 116 or newer', { error: true })));
   el.playBtn.addEventListener('click', togglePlay);
   bindSeek();
 
@@ -2032,7 +2381,7 @@ async function poll() {
       theme: 'system', skipAds: false, autoHD: false, resume: true, channelSpeed: false,
       focus: { recs: false, comments: false, shorts: false, endcards: false },
       sponsorBlock: false, sbCategories: ['sponsor', 'selfpromo', 'interaction'], silenceSkip: false,
-      videoMemory: true
+      videoMemory: true, blockOn: true, blockButton: true, blockRules: []
     }),
     api.connect()
   ]);
@@ -2044,13 +2393,34 @@ async function poll() {
   }
   bindTabs();
   bindControls(settings);
+  bindBlock(settings);
 
-  if (connection === 'not-youtube') {
-    showIdle('Open any YouTube video and your controls appear here.');
+  const showConnection = (result) => {
+    if (result === 'not-youtube') showIdle('Open any YouTube video and your controls appear here.');
+    else if (result === 'unreachable') showIdle('Couldn’t connect to this tab. Reload the YouTube page and try again.', { offerYouTube: false });
+  };
+
+  if (isPanel) {
+    // The side panel outlives tab switches: reconnect whenever the active tab changes.
+    let reconnectTimer;
+    api.onTabChange(() => {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(async () => {
+        const result = await api.connect();
+        showConnection(result);
+        if (result === 'ok') poll();
+      }, 250);
+    });
+    showConnection(connection);
+    if (connection === 'ok') await poll();
+    requestAnimationFrame(animateProgress);
+    setInterval(() => { if (api.isConnected()) poll(); }, POLL_MS);
+    api.send('flushStats').catch(() => {}).finally(refreshSaved);
     return;
   }
-  if (connection === 'unreachable') {
-    showIdle('Couldn’t connect to this tab. Reload the YouTube page and try again.', { offerYouTube: false });
+
+  if (connection !== 'ok') {
+    showConnection(connection);
     return;
   }
 

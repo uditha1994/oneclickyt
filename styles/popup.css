@@ -535,6 +535,8 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
   transition: opacity .2s, translate .25s var(--ease);
 }
 .toast.show { opacity: 1; translate: -50% 0; }
+/* As a manual popover: undo the UA popover box, keep our own position. */
+.toast[popover] { inset: auto auto 14px 50%; margin: 0; border: 0; overflow: visible; width: auto; height: auto; }
 .toast.error { background: var(--accent); color: var(--on-accent); }
 
 /* ---------- Loading ---------- */
@@ -667,3 +669,76 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 .transcript-selbar .tool-btn.square { width: 30px; }
 #sel-note { color: var(--on-accent); background: var(--accent); }
 #sel-note svg { color: var(--on-accent); }
+
+/* ---------- Content filter sheet ---------- */
+.mini-count {
+  min-width: 16px; padding: 0 4px; border-radius: 8px; margin-left: 1px;
+  font: 700 9.5px/16px var(--mono); font-style: normal; text-align: center;
+  color: var(--on-accent); background: var(--accent);
+}
+.sheet {
+  inset: 12px; width: auto; height: auto; margin: 0;
+  display: none; flex-direction: column; gap: 10px;
+  padding: 14px 14px 12px; border-radius: 14px; overflow: hidden;
+  color: var(--text); background: var(--surface); border: 1px solid var(--line);
+  box-shadow: 0 18px 40px -12px rgb(0 0 0 / .55);
+}
+.sheet:popover-open { display: flex; animation: rise .2s var(--ease) both; }
+.sheet::backdrop { background: rgb(0 0 0 / .35); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; }
+.sheet-head h2 { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.block-stats { margin-top: -6px; font-size: 12px; color: var(--muted); }
+.block-stats b { font-family: var(--mono); color: var(--text); }
+.block-sheet.off .block-groups, .block-sheet.off .block-add, .block-sheet.off .block-quick { opacity: .45; }
+.block-quick { justify-content: flex-start; color: var(--accent); }
+.block-quick svg { color: var(--accent); }
+.block-quick span { overflow: hidden; text-overflow: ellipsis; }
+.block-add {
+  display: flex; align-items: center; gap: 4px; padding: 3px 3px 3px 10px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid transparent; transition: border-color .15s;
+}
+.block-add:focus-within { border-color: var(--accent); }
+#block-input { flex: 1; min-width: 0; height: 28px; border: 0; outline: 0; background: none; font: inherit; font-size: 12.5px; color: var(--text); }
+#block-input::placeholder { color: var(--faint); }
+.block-add .seg { background: var(--surface); }
+.block-add .seg-btn { padding: 0 7px; }
+.add-btn { height: 28px; padding: 0 11px; color: var(--on-accent); background: var(--accent); }
+.add-btn:disabled { opacity: .4; }
+
+.block-groups { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; }
+.block-group h3 { margin-bottom: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.block-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.block-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  height: 26px; padding: 0 4px 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 550; background: var(--surface-2); border: 1px solid var(--line);
+  animation: rise .2s var(--ease) both;
+}
+.block-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.block-chip em { font: 700 9.5px/1 var(--mono); font-style: normal; color: var(--muted); }
+.block-chip button {
+  display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  font-size: 10px; color: var(--muted);
+}
+.block-chip button:hover { color: var(--on-accent); background: var(--accent); }
+.block-empty svg { vertical-align: -2px; color: var(--accent); }
+.sheet-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.sheet-foot .seg-btn { display: inline-flex; align-items: center; gap: 5px; background: var(--surface-2); }
+
+/* ---------- Clip reel and links ---------- */
+#clips-play[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); }
+.note { grid-template-columns: auto 1fr auto auto; }
+.note-link {
+  display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px;
+  font-size: 12px; color: var(--faint); opacity: 0; transition: opacity .15s, color .15s;
+}
+.note:hover .note-link, .note-link:focus-visible { opacity: 1; }
+.note-link:hover { color: var(--accent-hot); }
+
+/* ---------- Side panel: the same remote, filling the panel's height ---------- */
+:root[data-panel] body { width: auto; min-width: 300px; }
+:root[data-panel] .app { height: 100vh; min-height: 520px; }
+:root[data-panel] .deck { flex: 1; min-height: 0; }
+:root[data-panel] .views { flex: 1; height: auto; min-height: 0; }
+:root[data-panel] .empty { flex: 1; justify-content: center; }
+:root[data-panel] #panel-btn { display: none; }

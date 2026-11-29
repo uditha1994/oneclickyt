@@ -32,6 +32,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | One library for all notes | TubeNotes, YT SideNotes | **v1.5** |
 | Named clips / highlights | Enhancer (A–B), Glasp | **v1.6** |
 | Notes on every computer | TubeNotes (account), Notion | **v1.6** |
+| Block channels / keywords | BlockTube, Channel Blocker | **v1.7** |
+| Side panel workspace | YT SideNotes | **v1.7** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -89,10 +91,20 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
    not overwritten: notes combine by id, and deletions travel as small markers that expire after 60 days, so two
    computers can't erase each other's changes. Videos over Chrome's 8 KB item limit stay local and are listed.
 
+## v1.7 — built now (Your YouTube, your rules)
+1. **Hide from YouTube** — channels, words / phrases and single videos disappear from the home feed, search, the watch
+   sidebar and Shorts. A ⊘ button on every thumbnail offers "hide this channel", "just this video" and title words to
+   pick as topics, each with Undo. The popup's sheet takes words, `@handles` or pasted links, shows hits per rule and
+   per day, can hide the current channel in one click, and has Peek and Pause. Matching is Unicode-aware whole words;
+   rules sync through `chrome.storage.sync`; channel pages and playlists you open are left alone.
+2. **Play clips back to back** — a video's clips as a highlight reel, then it pauses.
+3. **Clip links** — YouTube's embed `start` / `end` parameters, so a shared link plays only the clip.
+4. **Side panel** — the whole remote in `chrome.sidePanel`, following the active tab, with full-height transcript and notes.
+
 ## Next
-- **Clip playlist**: play a video's clips one after another (a highlight reel).
-- **Shareable clip links** using YouTube's `start`/`end` embed parameters.
-- **Notes in the side panel** (`chrome.sidePanel`) so notes stay open next to the video.
+- **Hide by length or age**: e.g. hide videos under 60 s or older than a year from the home feed.
+- **Filter comments** with the same word list.
+- **Schedules for focus mode**: hide recommendations during work hours only.
 
 ## Later
 - AI summaries, sync notes to Notion/Obsidian, playlist duration calculator.
