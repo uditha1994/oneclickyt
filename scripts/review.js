@@ -2,7 +2,7 @@
 // Each note gets a Leitner step: "Got it" moves it up a step (seen again 1, 3, 7, 16, then 35
 // days later), "Again" sends it back to the start. A note that has never been reviewed is due
 // a day after its video's notes were last saved. State lives in chrome.storage.local as
-// reviewState: { "<videoId>:<noteId>": { step, due, retired? } }.
+// reviewState: { "<videoId>:<noteId>" | "vocab:<id>": { step, due, retired? } }.
 globalThis.OneClickReview ??= (() => {
   const DAY = 86400000;
   const INTERVALS = [1, 3, 7, 16, 35]; // days
@@ -26,6 +26,14 @@ globalThis.OneClickReview ??= (() => {
         const due = entry?.due ?? (record.updatedAt || now) + DAY;
         if (due <= now) items.push({ key, videoId: match[1], video: record, note, step: entry?.step ?? 0, due });
       }
+    }
+    // Saved words (vocabulary) are reviewed the same way.
+    for (const word of all.vocab?.items || []) {
+      const key = `vocab:${word.id}`;
+      const entry = state[key];
+      if (entry?.retired) continue;
+      const due = entry?.due ?? (word.addedAt || now) + DAY;
+      if (due <= now) items.push({ key, kind: 'word', word, videoId: word.videoId, step: entry?.step ?? 0, due });
     }
     items.sort((a, b) => a.due - b.due);
     return { items: items.slice(0, Math.max(0, DAILY_LIMIT - reviewedToday)), total: items.length, reviewedToday };

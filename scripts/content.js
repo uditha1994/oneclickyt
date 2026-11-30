@@ -1636,6 +1636,60 @@ if (!globalThis.__oneClickYTContent) {
     }
   }
 
+  // ---- Shadowing practice: listen to one line, then say it yourself, a few times ----------------
+  const shadow = { timer: null, wait: null };
+
+  function stopShadow({ restore = true } = {}) {
+    clearInterval(shadow.timer);
+    clearTimeout(shadow.wait);
+    const video = getVideo();
+    if (restore && shadow.active && video) setRateQuietly(video, shadow.original);
+    shadow.active = false;
+  }
+
+  function shadowLine({ start, end, times = 3, rate = 0.75 }) {
+    stopShadow();
+    const video = getVideo();
+    if (!video || !(end > start)) return { ok: false };
+    Object.assign(shadow, {
+      active: true, start, end, times, left: times, rate,
+      original: silenceFast ? silenceNormalRate : video.playbackRate, phase: 'listen'
+    });
+    const listen = () => {
+      shadow.phase = 'listen';
+      setRateQuietly(video, rate);
+      video.currentTime = start;
+      video.play().catch(() => {});
+      showOsd(`Listen · ${times - shadow.left + 1}/${times}`);
+    };
+    listen();
+    shadow.timer = setInterval(() => {
+      if (!shadow.active || shadow.phase !== 'listen') return;
+      const t = video.currentTime;
+      // You moved the video yourself: stop practising.
+      if (t < start - 1 || t > end + 2) {
+        stopShadow();
+        return;
+      }
+      if (t < end) return;
+      video.pause();
+      shadow.left -= 1;
+      shadow.phase = 'speak';
+      showOsd(shadow.left > 0 ? 'Your turn — say it out loud' : 'Your turn — last time');
+      // Time to speak: the line's own length at normal speed, plus a moment.
+      shadow.wait = setTimeout(() => {
+        if (!shadow.active) return;
+        if (shadow.left > 0) {
+          listen();
+        } else {
+          stopShadow();
+          showOsd('Nice — done');
+        }
+      }, (end - start) * 1000 + 900);
+    }, 80);
+    return { ok: true };
+  }
+
   // ---- Transcript ---------------------------------------------------------------------------
   const transcriptCache = new Map(); // `${videoId}|${lang}|${kind}` -> result
   async function getTranscript({ lang, kind } = {}) {
@@ -1907,6 +1961,11 @@ if (!globalThis.__oneClickYTContent) {
     command: ({ name }) => runCommand(name),
     setPeek: ({ value }) => setPeek(value),
     playClips: (request) => playClips(request),
+    shadowLine: (request) => shadowLine(request),
+    stopShadow: () => {
+      stopShadow();
+      return { ok: true };
+    },
     getPlaylist,
     openPlaylistItem: ({ index }) => openPlaylistItem(Number(index)),
     flushWatchTime: async () => {
