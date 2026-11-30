@@ -37,7 +37,14 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
   two-language mode) and the moment in the video, and comes back in spaced review. All words are in the library's
   **Words** view
 - **Shadowing practice**: the 🎤 button on a transcript line plays it 3 times at 0.75×, pausing after each so you
-  can say it out loud, then puts the speed back. Change the repeats and speed from the command palette
+  can say it out loud, then puts the speed back. A practice card follows along (listen → your turn). Change the
+  repeats and speed from the command palette
+- **Speaking check** (opt-in, **Check me** on the practice card): during your turn OneClickYT listens, then shows your
+  pace against the speaker's and lets you play your try back. Where the browser has a speech service (Chrome), it also
+  marks each word of the line it heard — green said, red missed — with a score. Brave has no speech service, so there
+  you get your pace and the recording. The microphone is asked for once in a tab (the popup can't show Chrome's prompt),
+  is on only while you practise, and nothing is saved or uploaded by OneClickYT; Chrome's own speech service may send
+  the audio to Google unless it can recognise on the device
 - **Reading mode** (`R`): the transcript as calm paragraphs with chapter headings, following the video. Select any words
   and press **Save quote** to keep them as a note with their exact time range
 - **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
@@ -54,16 +61,22 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Export a whole video as one page**: notes, clips (with play-only-this-clip links), chapters and the transcript in a
   single Markdown file. The Obsidian format adds properties and a collapsible transcript; the plain format is ready for
   Notion. The library can save any video as a page too
-- **Study packs**: share one video's notes, clips and words as a single file (Export → *Share a study pack*, or the
+- **Study packs**: share one video's notes, clips and words as a single file (Export → *Study pack*, or the
   📦 button on a video in the library). Your friend drops it onto their library page to import it
+- **Anki export**: words, notes and clips as Anki flashcards (library → **Anki**, or Export → *Anki cards* for one
+  video). Words show the word and its sentence in front, the meaning, translation and a link to the moment behind; notes
+  hide one key word, like Quiz me; clips link to a play-only-this-clip URL. In Anki: **File → Import**, keep the note
+  type on *Basic*. Cards land in `OneClickYT::Words`, `::Notes` and `::Clips` (pick another deck name if you like), and
+  exporting again later updates the cards you already have instead of adding copies (Anki 2.1.54 or newer)
 - **Spaced review**: your notes and clips come back like flashcards — a day after you write them, then 3, 7, 16 and
   35 days later. Review up to 20 a day in the library (keys `1` Again, `2` Got it, `3` Done with it); the popup's
   Library button shows how many are due. **Quiz me** hides one key word in each note until you press `Space`
 - **Notes library**: every note from every video on one page. Search across all of them, edit in place, filter to
   bookmarks or clips, export everything as one Markdown file, and back up / restore your notes as JSON
-- **Sync** (opt-in, from the library): notes follow you to other computers signed in to the same Chrome profile.
-  Changes from two computers are merged, never overwritten. Chrome allows 8 KB per video and about 100 KB in total;
-  videos that don't fit stay on the computer they were written on
+- **Sync** (opt-in, from the library): notes and saved words follow you to other computers signed in to the same
+  Chrome profile. Changes from two computers are merged, never overwritten. Chrome allows 8 KB per video and about
+  100 KB in total; videos that don't fit stay on the computer they were written on. Words get up to about half of that
+  space (newest first, a few hundred words), with long sentences shortened in the synced copy only
 
 ### ⚡ Smart
 - **Time saved**: how much time speed, silence skipping, sponsor skipping and ad skipping saved you, in total and today
@@ -175,7 +188,9 @@ scripts/content.js     Isolated content script: message router, volume boost, sk
 scripts/page-bridge.js MAIN-world script that talks to YouTube's player API (chapters, transcripts)
 scripts/background.js  Service worker: menus, SponsorBlock lookups, global shortcuts, notes sync
 scripts/schedule.js    Focus schedule logic, shared by the content script and the popup
-scripts/review.js      Spaced review schedule, shared by the library and the popup
+scripts/review.js      Spaced review schedule and Quiz me word, shared by the library and the popup
+scripts/anki.js        Anki export (tab-separated, with Anki's file headers), shared by the library and the popup
+mic.html, scripts/mic.js  One-time microphone permission page for the speaking check
 ```
 
 ### Previewing the popup UI
@@ -198,6 +213,10 @@ offers a **Reload this tab** button.
 - Videos without any captions have no transcript; the popup says so.
 - If it still can't load, the popup shows what it tried and a **Copy details** button — please include that text in a
   bug report.
+
+### The speaking check says "Didn't hear you"
+Open the microphone page again (it opens by itself when the permission is missing) and check the level moves when you
+speak. On a Mac, also allow your browser under System Settings → Privacy & Security → Microphone.
 
 ### Why isn't quality changing?
 Only resolutions the current video offers can be picked; the rest are greyed out.

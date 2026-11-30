@@ -47,7 +47,19 @@ const el = {
   reviewDoneText: $('#review-done-text'),
   grades: [...document.querySelectorAll('[data-grade]')],
   clozeToggle: $('#cloze-toggle'),
-  reviewReveal: $('#review-reveal')
+  reviewReveal: $('#review-reveal'),
+  ankiOpen: $('#anki-open'),
+  anki: $('#anki'),
+  ankiClose: $('#anki-close'),
+  ankiParts: [...document.querySelectorAll('[data-anki]')],
+  ankiScopeRow: $('#anki-scope-row'),
+  ankiScope: $('#anki-scope'),
+  ankiScopeText: $('#anki-scope-text'),
+  ankiDeck: $('#anki-deck'),
+  ankiDeckPreview: $('#anki-deck-preview'),
+  ankiPreview: $('#anki-preview'),
+  ankiDownload: $('#anki-download'),
+  ankiDownloadText: $('#anki-download-text')
 };
 
 const NOTE_KEY = /^notes:([\w-]{6,20})$/;
@@ -128,11 +140,11 @@ function createPreviewStore() {
     set: async (values) => { Object.assign(data, structuredClone(values)); notify(); },
     remove: async (keys) => { [].concat(keys).forEach((key) => delete data[key]); notify(); },
     onChange: (listener) => listeners.push(listener),
-    getSync: async () => ({ on: syncOn, status: syncOn ? { state: 'ok', synced: 3, at: Date.now() } : null }),
+    getSync: async () => ({ on: syncOn, status: syncOn ? { state: 'ok', synced: 3, words: 2, at: Date.now() } : null }),
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.13.2'
+    version: '1.14.0'
   };
 }
 
@@ -519,8 +531,9 @@ async function saveVocab(next) {
   await store.setRaw({ vocab: { items: next } });
 }
 
+// editedAt tells sync which copy of a word is newer.
 function updateWord(id, change) {
-  saveVocab(vocab.map((w) => (w.id === id ? { ...w, ...change } : w)));
+  saveVocab(vocab.map((w) => (w.id === id ? { ...w, ...change, editedAt: Date.now() } : w)));
   toast('Saved');
 }
 
@@ -528,7 +541,9 @@ async function deleteWord(word) {
   const before = vocab;
   await saveVocab(vocab.filter((w) => w.id !== word.id));
   render();
-  toast(`Deleted “${word.word}”`, { action: 'Undo', onAction: () => saveVocab(before).then(render) });
+  // Put back with a fresh edit time, so it also wins over the deletion on your other computers.
+  const undo = () => saveVocab(before.map((w) => (w.id === word.id ? { ...w, editedAt: Date.now() } : w))).then(render);
+  toast(`Deleted “${word.word}”`, { action: 'Undo', onAction: undo });
 }
 
 // ---------------------------------------------------------------------------
@@ -708,20 +723,96 @@ async function restore(file) {
 }
 
 // ---------------------------------------------------------------------------
+// Anki: notes, clips and words as flashcards (scripts/anki.js builds the file)
+// ---------------------------------------------------------------------------
+const ANKI_PREFS = 'oneclickyt-anki';
+function ankiPrefs() {
+  try { return { deck: 'OneClickYT', words: true, notes: true, clips: true, bookmarks: false, ...JSON.parse(localStorage.getItem(ANKI_PREFS) || '{}') }; } catch { return { deck: 'OneClickYT', words: true, notes: true, clips: true, bookmarks: false }; }
+}
+function saveAnkiPrefs() {
+  const prefs = { deck: el.ankiDeck.value.trim() || 'OneClickYT' };
+  el.ankiParts.forEach((input) => { prefs[input.dataset.anki] = input.checked; });
+  try { localStorage.setItem(ANKI_PREFS, JSON.stringify(prefs)); } catch { /* storage blocked */ }
+}
+
+// Everything, or only what the search and filter show.
+function ankiSource() {
+  const narrowed = !!el.search.value.trim() || filter !== 'all';
+  el.ankiScopeRow.hidden = !narrowed;
+  if (!narrowed || !el.ankiScope.checked) return { videos, words: vocab, scoped: false };
+  const query = el.search.value.trim();
+  const pattern = query ? new RegExp(escapeRegExp(query), 'i') : null;
+  const words = filter === 'words' || !filter || filter === 'all'
+    ? vocab.filter((w) => !pattern || pattern.test(`${w.word} ${w.meaning} ${w.sentence} ${w.title}`))
+    : [];
+  const shown = filter === 'words' ? [] : visibleVideos().map(({ video, items }) => ({ ...video, items }));
+  return { videos: shown, words, scoped: true };
+}
+
+function renderAnki() {
+  const source = ankiSource();
+  const counts = OneClickAnki.count(source);
+  const include = {};
+  el.ankiParts.forEach((input) => {
+    const n = counts[input.dataset.anki] || 0;
+    $(`#anki-count-${input.dataset.anki}`).textContent = String(n);
+    input.disabled = !n;
+    include[input.dataset.anki] = input.checked && !!n;
+  });
+  if (source.scoped) {
+    const query = el.search.value.trim();
+    el.ankiScopeText.textContent = query ? `Only what matches “${query.slice(0, 30)}”` : `Only the ${filter} shown`;
+  }
+  const deck = OneClickAnki.deckName(el.ankiDeck.value);
+  const subdecks = [include.words && 'Words', (include.notes || include.bookmarks) && 'Notes', include.clips && 'Clips'].filter(Boolean);
+  el.ankiDeckPreview.textContent = subdecks.length ? subdecks.map((name) => `${deck}::${name}`).join(', ') : deck;
+  const { cards, rows } = OneClickAnki.build({ ...source, include, deck });
+  el.ankiDownload.disabled = !cards;
+  el.ankiDownloadText.textContent = cards ? `Download ${plural(cards, 'card')}` : 'Nothing to export';
+  // A look at the first card, rendered from the same HTML Anki will show.
+  const first = rows.find((row) => row[1].endsWith('::Words')) || rows[0];
+  if (!first) {
+    el.ankiPreview.replaceChildren();
+    return;
+  }
+  const face = (html, side) => {
+    const div = document.createElement('div');
+    div.className = `anki-face ${side}`;
+    const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+    div.append(...[...doc.body.childNodes].map((node) => document.importNode(node, true)));
+    return div;
+  };
+  el.ankiPreview.replaceChildren(face(first[2], 'front'), face(first[3], 'back'));
+}
+
+function openAnki() {
+  const prefs = ankiPrefs();
+  el.ankiDeck.value = prefs.deck;
+  el.ankiParts.forEach((input) => { input.checked = !!prefs[input.dataset.anki]; });
+  el.ankiScope.checked = true;
+  renderAnki();
+  el.anki.showModal();
+}
+
+function downloadAnki() {
+  const source = ankiSource();
+  const include = Object.fromEntries(el.ankiParts.map((input) => [input.dataset.anki, input.checked && !input.disabled]));
+  const deck = OneClickAnki.deckName(el.ankiDeck.value);
+  const { text, cards } = OneClickAnki.build({ ...source, include, deck });
+  if (!cards) return;
+  saveAnkiPrefs();
+  download(text, `OneClickYT for Anki — ${today()}.txt`, 'text/plain;charset=utf-8');
+  el.anki.close();
+  toast(`${plural(cards, 'card')} saved — in Anki, choose File → Import`);
+}
+
+// ---------------------------------------------------------------------------
 // Spaced review: one note at a time; Again / Got it / Done with it
 // ---------------------------------------------------------------------------
 const reviewSession = { items: [], index: 0, done: 0, state: {}, log: null, cloze: null };
 
-// Quiz me: blank out one key word (the longest uncommon one) in notes of four words or more.
-const CLOZE_STOP = new Set(('about after again also because before being could every first great other really should ' +
-  'something their there these thing things think those through where which while would your').split(' '));
-function clozeWord(note) {
-  if (note.bookmark) return null;
-  const words = note.text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu) || [];
-  if (words.length < 4) return null;
-  const candidates = words.filter((w) => (w.length >= 5 || /\d/.test(w)) && !CLOZE_STOP.has(w.toLowerCase()));
-  return candidates.sort((a, b) => b.length - a.length)[0] || null;
-}
+// Quiz me: blank out one key word (the longest uncommon one); see OneClickReview.clozeWord.
+const clozeWord = (note) => OneClickReview.clozeWord(note);
 
 function renderReviewText(note, reveal) {
   const word = el.clozeToggle.checked ? clozeWord(note) : null;
@@ -849,11 +940,11 @@ async function gradeReview(gradeName) {
 // Sync across computers (chrome.storage.sync, done by the service worker)
 // ---------------------------------------------------------------------------
 const SYNC_LABELS = {
-  off: ['Sync off', 'Sync notes across computers signed in to this Chrome profile'],
-  pending: ['Syncing…', 'Merging notes with your other computers'],
+  off: ['Sync off', 'Sync notes and saved words across computers signed in to this Chrome profile'],
+  pending: ['Syncing…', 'Merging notes and words with your other computers'],
   ok: ['Synced', ''],
   partial: ['Synced · some too big', ''],
-  full: ['Sync storage full', 'Chrome gives extensions about 100 KB of sync storage. Older notes stay on this computer.'],
+  full: ['Sync storage full', 'Chrome gives extensions about 100 KB of sync storage. Older notes and words stay on this computer.'],
   error: ['Sync paused', 'Chrome sync didn’t accept the last change. It will try again with your next edit.']
 };
 
@@ -866,11 +957,12 @@ async function renderSync() {
   el.syncLabel.textContent = label;
   let title = defaultTitle;
   if (on && (state === 'ok' || state === 'partial')) {
-    title = `${plural(status.synced || 0, 'video')} synced${status.at ? ` · ${relativeTime(status.at)}` : ''}`;
+    title = `${plural(status.synced || 0, 'video')} and ${plural(status.words || 0, 'word')} synced${status.at ? ` · ${relativeTime(status.at)}` : ''}`;
     if (status.tooBig?.length) {
       title += `\nToo many notes to sync (Chrome allows 8 KB per video): ${status.tooBig.slice(0, 5).join(', ')}`;
     }
-    title += '\nClick to stop syncing. Notes stay on this computer.';
+    if (status.wordsLocal) title += `\n${plural(status.wordsLocal, 'older word')} stay on this computer (sync storage is small)`;
+    title += '\nClick to stop syncing. Notes and words stay on this computer.';
   }
   el.sync.title = title;
   el.sync.setAttribute('aria-label', `${label}. ${title}`);
@@ -880,8 +972,8 @@ async function toggleSync() {
   const { on } = await store.getSync();
   await store.setSync(!on);
   toast(on
-    ? 'Sync off — your notes stay on this computer'
-    : 'Notes now sync to your other computers signed in to Chrome');
+    ? 'Sync off — your notes and words stay on this computer'
+    : 'Notes and saved words now sync to your other computers signed in to Chrome');
 }
 
 // ---------------------------------------------------------------------------
@@ -946,6 +1038,15 @@ async function toggleSync() {
   store.onSyncChange(renderSync);
   renderSync();
   el.exportMd.addEventListener('click', exportMarkdown);
+  el.ankiOpen.addEventListener('click', openAnki);
+  el.ankiClose.addEventListener('click', () => el.anki.close());
+  el.ankiDownload.addEventListener('click', downloadAnki);
+  el.anki.addEventListener('input', (event) => {
+    if (event.target === el.ankiDeck || event.target.matches('[data-anki], #anki-scope')) renderAnki();
+  });
+  el.ankiDeck.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') downloadAnki();
+  });
   el.backup.addEventListener('click', backup);
   el.restore.addEventListener('click', () => el.restoreFile.click());
   el.restoreFile.addEventListener('change', async () => {
