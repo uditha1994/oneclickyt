@@ -44,6 +44,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Command palette | Raycast-style launchers | **v1.11** |
 | Dual subtitles for learners | Language Reactor | **v1.12** |
 | Auto chapters | YouTube (some videos only) | **v1.12** |
+| Vocabulary + shadowing | Language Reactor, LingQ | **v1.13** |
+| Shareable study packs | Quizlet sets, Anki decks | **v1.13** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -153,11 +155,20 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
    sentence, titled with each part's most particular words (TF-IDF, with a fallback to its opening words). On a real
    18-minute lecture, each of the 4 cuts landed within about a minute of one of the video's real chapter starts.
 
+## v1.13 — built now (Practise and share)
+1. **Vocabulary builder**: Save word from a double-click (line view) or a selection (reading mode), with an optional
+   meaning typed in place; each word keeps its sentence, translation and timestamp. A **Words** view in the library
+   (search, edit meanings, delete with Undo) and word cards in spaced review (word first, Space shows the meaning,
+   sentence and translation).
+2. **Shadowing practice**: plays one line N times at a slower speed, pausing for your turn after each (the line's own
+   length plus a moment), stops if you move the video, and restores your speed. Repeats and speed in the palette.
+3. **Study packs**: `.oneclickyt.json` files with one video's notes, clips and words; export from the popup or the
+   library, import with Import or by dropping files on the library (merged by id, nothing overwritten).
+
 ## Next
-- **Vocabulary builder**: click a word in the dual-language transcript to save it with its translation and sentence,
-  then learn it in spaced review.
-- **Shadowing practice**: replay one caption line a few times at a slower speed, for speaking practice.
-- **Study packs**: share a video's notes and clips with a friend as one file they can import.
+- **Anki export**: notes, clips and words as an Anki-ready deck (tab-separated, with links back to the moment).
+- **Sync saved words** across computers, like notes.
+- **Speaking check** in shadowing: compare what you said with the line (opt-in, uses the microphone).
 
 ## Later
 - **AI summary and questions** from the transcript (needs an API key or a local model).
