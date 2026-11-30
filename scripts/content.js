@@ -3,8 +3,9 @@
 // sticky / per-channel speed, resume, A–B loop, frame capture, focus mode,
 // smart skipping, transcripts, per-video memory and the global shortcuts.
 // Guarded so a second injection doesn't double-register.
-if (!globalThis.__oneClickYTContent) {
-  globalThis.__oneClickYTContent = true;
+// Versioned guard: if an older copy is still in this tab after an update, this one still starts.
+if (!globalThis.__oneClickYTContent2) {
+  globalThis.__oneClickYTContent2 = true;
 
   const settings = {
     skipAds: false,
@@ -49,7 +50,7 @@ if (!globalThis.__oneClickYTContent) {
     return new Promise((resolve) => {
       const id = `${Date.now()}-${nextId++}`;
       const timer = setTimeout(() => {
-        window.removeEventListener('oneclickyt:response', onResponse);
+        window.removeEventListener('oneclickyt:response:2', onResponse);
         resolve(null);
       }, timeout);
       function onResponse(event) {
@@ -61,12 +62,12 @@ if (!globalThis.__oneClickYTContent) {
         }
         if (message?.id !== id) return;
         clearTimeout(timer);
-        window.removeEventListener('oneclickyt:response', onResponse);
+        window.removeEventListener('oneclickyt:response:2', onResponse);
         resolve(message.result);
       }
-      window.addEventListener('oneclickyt:response', onResponse);
+      window.addEventListener('oneclickyt:response:2', onResponse);
       window.dispatchEvent(
-        new CustomEvent('oneclickyt:request', { detail: JSON.stringify({ id, method, args }) })
+        new CustomEvent('oneclickyt:request:2', { detail: JSON.stringify({ id, method, args }) })
       );
     });
   }
@@ -198,6 +199,9 @@ if (!globalThis.__oneClickYTContent) {
       font: 600 12px/1 Roboto, system-ui, sans-serif; color: #fff; cursor: pointer;
       padding: 7px 10px; border: 0; border-radius: 7px; background: #ff3b3f;
     }
+
+    /* Reading YouTube's own transcript panel (the fallback): keep it out of sight meanwhile. */
+    html[data-ocyt-panel-read] ytd-engagement-panel-section-list-renderer { opacity: 0 !important; pointer-events: none !important; }
 
     /* While a transcript loads, captions switch on for a moment: keep them invisible. */
     html[data-ocyt-cc-quiet] .ytp-caption-window-container { opacity: 0 !important; }
@@ -1692,13 +1696,67 @@ if (!globalThis.__oneClickYTContent) {
 
   // ---- Transcript ---------------------------------------------------------------------------
   const transcriptCache = new Map(); // `${videoId}|${lang}|${kind}` -> result
+
+  // Fallback: YouTube's own "Show transcript" panel. It is opened out of sight, read and closed
+  // again, unless it was already open. Works even when the caption request can't be reused.
+  const SEGMENT_SELECTOR = 'transcript-segment-view-model, ytd-transcript-segment-renderer';
+  async function transcriptFromPanel() {
+    const readSegments = () => [...document.querySelectorAll(SEGMENT_SELECTOR)].map((segment) => {
+      const stamp = segment.querySelector('[class*="SegmentViewModelTimestamp"]:not([class*="A11y"]), .segment-timestamp');
+      const text = segment.querySelector('.segment-text, span.ytAttributedStringHost, yt-formatted-string');
+      const parts = (stamp?.textContent || '').trim().split(':').map(Number);
+      return {
+        start: parts.some(Number.isNaN) ? NaN : parts.reduce((total, part) => total * 60 + part, 0),
+        text: (text?.textContent || '').replace(/\s+/g, ' ').trim()
+      };
+    }).filter((line) => Number.isFinite(line.start) && line.text);
+
+    const already = readSegments();
+    if (already.length) return already;
+    const root = document.documentElement;
+    let button = document.querySelector('ytd-video-description-transcript-section-renderer button, button[aria-label="Show transcript"]');
+    let expanded = false;
+    if (!button) {
+      const expand = document.querySelector('ytd-watch-metadata #description #expand, ytd-text-inline-expander #expand');
+      if (expand) {
+        expand.click();
+        expanded = true;
+        await sleep(400);
+        button = document.querySelector('ytd-video-description-transcript-section-renderer button, button[aria-label="Show transcript"]');
+      }
+    }
+    if (!button) return [];
+    root.setAttribute('data-ocyt-panel-read', '');
+    try {
+      button.click();
+      for (let waited = 0; waited < 8000 && !document.querySelector(SEGMENT_SELECTOR); waited += 200) await sleep(200);
+      await sleep(300); // let the list finish rendering
+      return readSegments();
+    } finally {
+      const panel = document.querySelector(SEGMENT_SELECTOR)?.closest('ytd-engagement-panel-section-list-renderer');
+      panel?.querySelector('#visibility-button button, button[aria-label="Close transcript"]')?.click();
+      if (expanded) document.querySelector('ytd-watch-metadata #description #collapse, ytd-text-inline-expander #collapse')?.click();
+      setTimeout(() => root.removeAttribute('data-ocyt-panel-read'), 300);
+    }
+  }
+
   async function getTranscript({ lang, kind } = {}) {
     const id = currentVideoId();
     if (!id) return { ok: false, reason: 'none' };
     const key = `${id}|${lang || ''}|${kind || ''}`;
     if (transcriptCache.has(key)) return transcriptCache.get(key);
-    const result = (await callPlayerWithin(12000, 'getTranscript', id, lang ? { lang, kind: kind || '' } : null))
+    let result = (await callPlayerWithin(20000, 'getTranscript', id, lang ? { lang, kind: kind || '' } : null))
       || { ok: false, reason: 'error' };
+    // The caption route didn't work (an ad, a blocked or empty request): read YouTube's panel instead.
+    if (!result.ok && result.reason !== 'none' && result.reason !== 'loading' && !lang) {
+      const lines = await transcriptFromPanel().catch(() => []);
+      if (lines.length) {
+        result = {
+          ok: true, videoId: id, source: 'panel', lines,
+          tracks: [{ lang: '', kind: '', name: 'YouTube transcript' }], track: 0, translations: []
+        };
+      }
+    }
     if (result.ok) {
       const track = result.tracks[result.track];
       transcriptCache.set(key, result);
@@ -1926,7 +1984,7 @@ if (!globalThis.__oneClickYTContent) {
   }
 
   const handlers = {
-    ping: () => ({ ok: true }),
+    ping: () => ({ ok: true, version: chrome.runtime.getManifest().version }),
     getState,
     setQuality: async ({ quality }) => {
       const state = await callPlayer('getState');
@@ -1954,7 +2012,7 @@ if (!globalThis.__oneClickYTContent) {
       if (!id) return { ok: false, reason: 'none' };
       const key = `second|${id}|${lang}|${kind || ''}|${translateFrom ? `${translateFrom.lang}.${translateFrom.kind}` : ''}`;
       if (transcriptCache.has(key)) return transcriptCache.get(key);
-      const result = (await callPlayerWithin(12000, 'getSecondTrack', id, { lang, kind, translateFrom })) || { ok: false, reason: 'error' };
+      const result = (await callPlayerWithin(20000, 'getSecondTrack', id, { lang, kind, translateFrom })) || { ok: false, reason: 'error' };
       if (result.ok) transcriptCache.set(key, result);
       return result;
     },
