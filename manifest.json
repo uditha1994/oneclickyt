@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "OneClickYT",
-    "version": "1.12.0",
+    "version": "1.13.0",
     "description": "One-click YouTube controls, plus transcripts, timestamped notes and smart skipping for people who learn from video",
     "minimum_chrome_version": "123",
     "icons": {

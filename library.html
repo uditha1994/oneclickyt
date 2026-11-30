@@ -25,6 +25,8 @@
     <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3.5-3.5a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.5 3.5a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
     <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18.5z"/></symbol>
     <symbol id="i-review" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="13" height="15" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v12"/><path d="M8 13l2 2 4-4"/></symbol>
+    <symbol id="i-word" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 9 5l5 14M5.8 14h6.4"/><path d="M15 9.5h5M17.5 7v13"/></symbol>
+    <symbol id="i-pack" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h10l4 4v13H5z"/><path d="M14.5 3.5v4.5H19M8.5 12.5h7M8.5 16h5"/></symbol>
   </svg>
 
@@ -49,8 +51,8 @@
         </select>
         <button type="button" class="btn" id="export-md" title="Every video’s notes in one Markdown file, with clickable timestamps"><svg><use href="#i-download"/></svg>Export<span class="label-long">&nbsp;Markdown</span></button>
         <button type="button" class="btn ghost" id="backup" aria-label="Backup" title="Save all notes as a JSON backup you can restore later"><svg><use href="#i-archive"/></svg><span class="label">Backup</span></button>
-        <button type="button" class="btn ghost" id="restore" aria-label="Restore" title="Restore notes from a JSON backup. Existing notes are kept."><svg><use href="#i-upload"/></svg><span class="label">Restore</span></button>
-        <input type="file" id="restore-file" accept="application/json,.json" hidden>
+        <button type="button" class="btn ghost" id="restore" aria-label="Import" title="Import a backup or a friend’s study pack (.json). You can also drop the file anywhere on this page. Existing notes are kept."><svg><use href="#i-upload"/></svg><span class="label">Import</span></button>
+        <input type="file" id="restore-file" accept="application/json,.json" multiple hidden>
       </div>
     </div>
   </header>
@@ -63,12 +65,14 @@
           <button type="button" class="seg-btn" data-filter="all" aria-pressed="true">All</button>
           <button type="button" class="seg-btn" data-filter="bookmarks" aria-pressed="false"><svg><use href="#i-star"/></svg>Bookmarks</button>
           <button type="button" class="seg-btn" data-filter="clips" aria-pressed="false"><svg><use href="#i-loop"/></svg>Clips</button>
+          <button type="button" class="seg-btn" data-filter="words" aria-pressed="false"><svg><use href="#i-word"/></svg>Words</button>
         </div>
       </div>
       <ol class="index" id="index"></ol>
     </aside>
 
     <main class="feed" id="feed" aria-live="polite"></main>
+    <main class="feed words" id="words" aria-live="polite" hidden></main>
   </div>
 
   <section class="empty" id="empty" hidden>
@@ -105,6 +109,8 @@
       <p id="review-done-text">Come back tomorrow for the next ones.</p>
     </div>
   </dialog>
+
+  <div class="drop-hint" id="drop-hint" hidden><div><svg><use href="#i-pack"/></svg><b>Drop to import</b><span>A study pack or a OneClickYT backup</span></div></div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-action" hidden>Undo</button></div>
 

@@ -878,11 +878,20 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 .read-time:hover { color: var(--accent); background: var(--accent-soft); }
 .transcript-read span.now { background: var(--accent-soft); border-radius: 3px; box-shadow: 0 0 0 2px var(--accent-soft); }
 .transcript-read ::selection { background: light-dark(#ffe08a, rgb(250 204 21 / .4)); }
-.read-save {
-  position: absolute; z-index: 3; display: inline-flex; align-items: center; gap: 5px;
-  height: 28px; padding: 0 11px; border-radius: 999px; translate: -50% -100%;
-  font-size: 11.5px; font-weight: 650; color: var(--on-accent); background: var(--accent);
-  box-shadow: 0 8px 18px -8px rgb(0 0 0 / .6);
+.sel-float {
+  position: absolute; z-index: 3; display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: 999px; translate: -50% -100%;
+  background: var(--accent); box-shadow: 0 8px 18px -8px rgb(0 0 0 / .6);
+}
+.sel-float button {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 650; color: var(--on-accent); white-space: nowrap;
+}
+.sel-float button:hover { background: rgb(255 255 255 / .16); }
+.sel-float button + button { box-shadow: inset 1px 0 0 rgb(255 255 255 / .25); }
+.sel-float input {
+  width: 190px; height: 26px; padding: 0 10px; border: 0; outline: 0; border-radius: 999px;
+  font: inherit; font-size: 12px; color: var(--text); background: var(--surface);
 }
 
 /* ---------- Command palette ---------- */
@@ -941,3 +950,12 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
   mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
 }
 .chapter-list { padding-bottom: 6px; }
+
+/* ---------- Line actions: quote + shadowing ---------- */
+.line { grid-template-columns: 40px 1fr auto; }
+.line-actions { display: inline-flex; gap: 1px; opacity: 0; transition: opacity .15s; }
+.line:hover .line-actions, .line-actions:focus-within, .line.shadowing .line-actions { opacity: 1; }
+.line-actions .line-note { opacity: 1; }
+.line.shadowing { box-shadow: inset 3px 0 0 #22c55e; }
+.line.shadowing .line-shadow { color: #22c55e; }
+#export-pack { justify-content: center; }

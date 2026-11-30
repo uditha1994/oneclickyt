@@ -32,6 +32,12 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Two languages at once**: pick a second language and it appears under every line (and after every paragraph in
   reading mode) — another caption track, or YouTube's own translation into 150+ languages, Sinhala and Tamil included.
   Copying the transcript keeps both
+- **Save words** (vocabulary): double-click a word in the transcript (or select it in reading mode) and press
+  **Save word**; add its meaning right there if you like. Each word keeps its sentence, its translation (in
+  two-language mode) and the moment in the video, and comes back in spaced review. All words are in the library's
+  **Words** view
+- **Shadowing practice**: the 🎤 button on a transcript line plays it 3 times at 0.75×, pausing after each so you
+  can say it out loud, then puts the speed back. Change the repeats and speed from the command palette
 - **Reading mode** (`R`): the transcript as calm paragraphs with chapter headings, following the video. Select any words
   and press **Save quote** to keep them as a note with their exact time range
 - **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
@@ -48,6 +54,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Export a whole video as one page**: notes, clips (with play-only-this-clip links), chapters and the transcript in a
   single Markdown file. The Obsidian format adds properties and a collapsible transcript; the plain format is ready for
   Notion. The library can save any video as a page too
+- **Study packs**: share one video's notes, clips and words as a single file (Export → *Share a study pack*, or the
+  📦 button on a video in the library). Your friend drops it onto their library page to import it
 - **Spaced review**: your notes and clips come back like flashcards — a day after you write them, then 3, 7, 16 and
   35 days later. Review up to 20 a day in the library (keys `1` Again, `2` Got it, `3` Done with it); the popup's
   Library button shows how many are due. **Quiz me** hides one key word in each note until you press `Space`

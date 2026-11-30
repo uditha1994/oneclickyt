@@ -194,6 +194,42 @@ body:not(.is-empty) .empty { margin-top: 0; padding-top: 40px; }
 .empty h2 { font-size: 18px; }
 .empty p { color: var(--muted); line-height: 1.7; }
 
+/* ---------- Words (vocabulary) ---------- */
+.feed.words { gap: 10px; }
+.word-card {
+  display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto; gap: 16px; align-items: start;
+  padding: 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line);
+  animation: rise .3s var(--ease) both;
+}
+.word-card h3 { font: 700 18px/1.3 ui-serif, Georgia, serif; overflow-wrap: anywhere; }
+.word-card input {
+  width: 100%; margin-top: 6px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); outline: 0;
+  font-size: 13px; color: var(--text); background: var(--surface-2);
+}
+.word-card input:focus { border-color: var(--accent); }
+.word-card input::placeholder { color: var(--faint); }
+.word-sentence { font: 14px/1.55 ui-serif, Georgia, serif; }
+.word-sentence mark { font-weight: 700; }
+.word-alt { margin-top: 4px; font-size: 13px; font-style: italic; color: var(--muted); }
+.word-meta { margin-top: 8px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+.word-meta a { color: inherit; }
+.words-empty { padding: 40px 20px; text-align: center; color: var(--muted); }
+.drop-hint {
+  position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: blur(4px);
+}
+.drop-hint > div {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 46px; border-radius: 20px;
+  border: 2px dashed var(--accent); background: var(--surface); font-size: 13px; color: var(--muted);
+}
+.drop-hint svg { font-size: 34px; color: var(--accent); }
+.drop-hint b { font-size: 17px; color: var(--text); }
+.review-text.word { font: 700 30px/1.3 ui-serif, Georgia, serif; }
+.review-answer { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.review-answer .meaning { font-size: 17px; font-weight: 650; color: var(--accent); }
+.review-answer .sentence { font: 14px/1.5 ui-serif, Georgia, serif; color: var(--text); }
+.review-answer .alt { font-size: 13px; font-style: italic; color: var(--muted); }
+
 /* ---------- Spaced review ---------- */
 .review-btn em {
   min-width: 18px; padding: 0 5px; border-radius: 9px; font: 700 10.5px/18px var(--mono); font-style: normal;
