@@ -133,6 +133,11 @@ const el = {
   readHint: $('#read-hint'),
   transcriptRead: $('#transcript-read'),
   readSave: $('#read-save'),
+  floatQuote: $('#float-quote'),
+  floatWord: $('#float-word'),
+  floatWordText: $('#float-word-text'),
+  floatMeaning: $('#float-meaning'),
+  exportPack: $('#export-pack'),
   transcriptWrap: $('.transcript-wrap'),
   searchBox: $('.transcript-tools .search-box'),
   palette: $('#palette'),
@@ -486,6 +491,8 @@ function createPreviewApi() {
     getPlaylist: () => ({ ok: true, playlist: state.hasPlaylist ? previewPlaylist : null }),
     openPlaylistItem: ({ index }) => { previewPlaylist.items.forEach((item, i) => { item.current = i === index; }); previewPlaylist.position = index + 1; return { ok: true }; },
     setPeek: ({ value }) => { state.peek = !!value; return { ok: true, peek: state.peek }; },
+    shadowLine: () => ({ ok: true }),
+    stopShadow: () => ({ ok: true }),
     playClips: ({ clips }) => { state.reel = { index: 0, total: clips.length }; return { ok: true, reel: state.reel }; },
     stopClips: () => { state.reel = null; return { ok: true }; },
     reloadSegments: () => ({ ok: true, status: 'ok' }),
@@ -527,7 +534,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.12.0'
+    version: '1.13.0'
   };
 }
 
@@ -1127,7 +1134,16 @@ function renderTranscript() {
     note.title = 'Add this line to your notes (Shift+click lines to select several)';
     note.setAttribute('aria-label', `Add the line at ${formatTime(line.start)} to notes`);
     note.innerHTML = '<svg><use href="#i-quote"/></svg>';
-    li.append(time, text, note);
+    const shadowBtn = document.createElement('button');
+    shadowBtn.type = 'button';
+    shadowBtn.className = 'line-note line-shadow';
+    shadowBtn.title = `Shadowing: hear this line ${shadowPrefs().times}× at ${shadowPrefs().rate}×, and repeat it out loud after each`;
+    shadowBtn.setAttribute('aria-label', `Practise saying the line at ${formatTime(line.start)}`);
+    shadowBtn.innerHTML = '<svg><use href="#i-mic"/></svg>';
+    const actions = document.createElement('span');
+    actions.className = 'line-actions';
+    actions.append(note, shadowBtn);
+    li.append(time, text, actions);
     if (transcript.alt?.[i]) {
       const alt = document.createElement('span');
       alt.className = 'line-alt';
@@ -1344,18 +1360,100 @@ function readingSelection() {
   return { from: Number(spans[0].dataset.i), to: Number(spans.at(-1).dataset.i), text, rect: range.getBoundingClientRect() };
 }
 
-function placeReadSave() {
-  const picked = reading.on ? readingSelection() : null;
-  if (!picked) {
-    el.readSave.hidden = true;
-    return;
-  }
+// The floating bar over a selection: Save quote, Save word (for 1–3 words), then a meaning field.
+const floatPick = { current: null, wordId: null };
+
+function showFloat(picked, { quote = true } = {}) {
+  const words = picked.text.split(/\s+/).filter(Boolean);
+  const isWord = words.length <= 3 && picked.text.length <= 40;
+  if (!quote && !isWord) return;
+  floatPick.current = picked;
+  floatPick.wordId = null;
+  el.floatQuote.hidden = !quote;
+  el.floatWord.hidden = !isWord;
+  el.floatMeaning.hidden = true;
+  el.floatMeaning.value = '';
+  setText(el.floatWordText, words.length === 1 ? `Save “${picked.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')}”` : 'Save words');
   const box = el.transcriptWrap.getBoundingClientRect();
-  const left = Math.min(box.width - 60, Math.max(60, picked.rect.left + picked.rect.width / 2 - box.left));
-  const top = Math.max(30, picked.rect.top - box.top - 6);
+  const width = 220;
+  const left = Math.min(box.width - width / 2 - 4, Math.max(width / 2 + 4, picked.rect.left + picked.rect.width / 2 - box.left));
+  const top = Math.max(32, picked.rect.top - box.top - 6);
   el.readSave.style.left = `${left}px`;
   el.readSave.style.top = `${top}px`;
   el.readSave.hidden = false;
+}
+
+function placeReadSave() {
+  if (!el.floatMeaning.hidden) return; // typing a meaning: keep the bar where it is
+  const picked = reading.on ? readingSelection() : null;
+  if (!picked) {
+    if (reading.on) el.readSave.hidden = true;
+    return;
+  }
+  showFloat(picked);
+}
+
+// Line view rows aren't text-selectable (Shift+click selects lines), so a double-click picks the word under the pointer.
+function wordAtPoint(event) {
+  const range = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+  const node = range?.startContainer;
+  if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+  const text = node.textContent;
+  const isWordChar = (ch) => /[\p{L}\p{M}\p{N}'’-]/u.test(ch);
+  let start = range.startOffset;
+  let end = range.startOffset;
+  while (start > 0 && isWordChar(text[start - 1])) start -= 1;
+  while (end < text.length && isWordChar(text[end])) end += 1;
+  const word = text.slice(start, end).replace(/^['’-]+|['’-]+$/g, '');
+  if (!word) return null;
+  const wordRange = document.createRange();
+  wordRange.setStart(node, start);
+  wordRange.setEnd(node, end);
+  return { word, rect: wordRange.getBoundingClientRect() };
+}
+
+async function saveWord() {
+  const picked = floatPick.current;
+  if (!picked || !video.id) return;
+  const word = picked.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').slice(0, 60);
+  const line = transcript.lines[picked.from];
+  const vocab = (await api.getLocal('vocab')) || { items: [] };
+  const known = vocab.items.find((v) => v.videoId === video.id && fold(v.word) === fold(word));
+  if (known) {
+    toast(`“${word}” is already in your words`);
+    el.readSave.hidden = true;
+    return;
+  }
+  const entry = {
+    id: crypto.randomUUID().slice(0, 12), word, sentence: line.text, alt: transcript.alt?.[picked.from] || '',
+    lang: transcript.tracks[transcript.track]?.lang || '', videoId: video.id, title: video.title,
+    t: Math.floor(line.start), meaning: '', addedAt: Date.now()
+  };
+  vocab.items = [...vocab.items, entry].slice(-2000);
+  await api.setLocal('vocab', vocab);
+  floatPick.wordId = entry.id;
+  getSelection()?.removeAllRanges();
+  // Ask for the meaning right away (optional).
+  el.floatQuote.hidden = true;
+  el.floatWord.hidden = true;
+  el.floatMeaning.hidden = false;
+  el.floatMeaning.placeholder = `Meaning of “${word}” (optional) · Enter`;
+  el.floatMeaning.focus();
+  toast(`Saved “${word}” to your words`);
+}
+
+async function saveMeaning() {
+  const meaning = el.floatMeaning.value.trim();
+  const id = floatPick.wordId;
+  el.readSave.hidden = true;
+  el.floatMeaning.hidden = true;
+  if (!meaning || !id) return;
+  const vocab = (await api.getLocal('vocab')) || { items: [] };
+  const entry = vocab.items.find((v) => v.id === id);
+  if (!entry) return;
+  entry.meaning = meaning.slice(0, 200);
+  await api.setLocal('vocab', vocab);
+  toast('Meaning saved — you’ll review it in the library');
 }
 
 function saveReadQuote() {
@@ -1389,9 +1487,29 @@ function bindReading() {
   document.addEventListener('selectionchange', () => {
     if (reading.on) requestAnimationFrame(placeReadSave);
   });
-  // Keep the selection while pressing the button.
-  el.readSave.addEventListener('mousedown', (event) => event.preventDefault());
-  el.readSave.addEventListener('click', saveReadQuote);
+  // Keep the selection while pressing the buttons.
+  [el.floatQuote, el.floatWord].forEach((btn) => btn.addEventListener('mousedown', (event) => event.preventDefault()));
+  el.floatQuote.addEventListener('click', saveReadQuote);
+  el.floatWord.addEventListener('click', saveWord);
+  el.floatMeaning.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key === 'Enter') saveMeaning();
+    if (event.key === 'Escape') {
+      el.floatMeaning.value = '';
+      saveMeaning();
+    }
+  });
+  el.floatMeaning.addEventListener('blur', () => setTimeout(saveMeaning, 100));
+  // Double-click a word in the line view to save it.
+  el.transcriptList.addEventListener('dblclick', (event) => {
+    const row = event.target instanceof Element ? event.target.closest('.line') : null;
+    if (!row || !event.target.closest('.line-text, .line-alt')) return;
+    const hit = wordAtPoint(event);
+    if (!hit) return;
+    const i = Number(row.dataset.i);
+    showFloat({ from: i, to: i, text: hit.word, rect: hit.rect }, { quote: false });
+  });
+  el.transcriptList.addEventListener('wheel', () => { if (el.floatMeaning.hidden) el.readSave.hidden = true; }, { passive: true });
   let saved = '';
   try { saved = localStorage.getItem('oneclickyt-reading') || ''; } catch { /* storage blocked */ }
   if (saved) setReading(true);
@@ -1506,6 +1624,10 @@ function bindTranscript() {
     if (!row) return;
     const i = Number(row.dataset.i);
     const line = transcript.lines[i];
+    if (target.closest('.line-shadow')) {
+      startShadowing(i);
+      return;
+    }
     if (target.closest('.line-note')) {
       addNote(line.start, `“${line.text}”`);
       toast(`Quoted into notes at ${formatTime(line.start)}`);
@@ -2103,6 +2225,53 @@ function bindAutoChapters() {
     loadSecondLanguage(choice);
     if (choice) toast(`Second language: ${el.transcriptDual.selectedOptions[0].text}`);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Shadowing practice: hear a line slower, then say it yourself, a few times
+// ---------------------------------------------------------------------------
+function shadowPrefs() {
+  try { return { times: 3, rate: 0.75, ...JSON.parse(localStorage.getItem('oneclickyt-shadow') || '{}') }; } catch { return { times: 3, rate: 0.75 }; }
+}
+
+function setShadowPrefs(change) {
+  const next = { ...shadowPrefs(), ...change };
+  try { localStorage.setItem('oneclickyt-shadow', JSON.stringify(next)); } catch { /* storage blocked */ }
+  toast(`Shadowing: ${next.times} times at ${next.rate}×`);
+  if (transcript.status === 'ready') renderTranscript();
+}
+
+let shadowRow = null;
+async function startShadowing(i) {
+  const line = transcript.lines[i];
+  const { times, rate } = shadowPrefs();
+  const response = await command('shadowLine', { start: line.start, end: lineEnd(i), times, rate }, 'Couldn’t start shadowing');
+  if (!response) return;
+  shadowRow?.classList.remove('shadowing');
+  shadowRow = transcript.rows[i];
+  shadowRow?.classList.add('shadowing');
+  pauseFollow();
+  toast(`Listen, then say it — ${times}× at ${rate}×`);
+  const total = ((lineEnd(i) - line.start) / rate + (lineEnd(i) - line.start) + 1) * times * 1000;
+  setTimeout(() => shadowRow?.classList.remove('shadowing'), total);
+}
+
+// ---------------------------------------------------------------------------
+// Study packs: one video's notes, clips and words in a file a friend can import
+// ---------------------------------------------------------------------------
+async function downloadStudyPack() {
+  const vocab = (await api.getLocal('vocab'))?.items || [];
+  const pack = {
+    app: 'OneClickYT', kind: 'study-pack', version: api.version, exportedAt: new Date().toISOString(),
+    video: { id: video.id, title: video.title, author: video.author },
+    notes: notes.items, vocab: vocab.filter((v) => v.videoId === video.id)
+  };
+  if (!pack.notes.length && !pack.vocab.length) {
+    toast('Add a note, clip or word first', { error: true });
+    return;
+  }
+  downloadText(JSON.stringify(pack, null, 2), `${safeName(video.title)}.oneclickyt.json`, 'application/json');
+  toast('Study pack saved — share the file; they open it in the library');
 }
 
 // ---------------------------------------------------------------------------
@@ -3001,6 +3170,7 @@ function bindExport() {
   }));
   el.exportParts.forEach((box) => box.addEventListener('change', renderExportPreview));
   el.exportCopy.addEventListener('click', async () => copyText(await renderExportPreview(), 'Page copied as Markdown'));
+  el.exportPack.addEventListener('click', downloadStudyPack);
   el.exportDownload.addEventListener('click', async () => {
     const text = await renderExportPreview();
     downloadText(text, `${safeName(video.title || 'video')}.md`);
@@ -3133,6 +3303,10 @@ function paletteCommands() {
   add('Transcript', 'Search the transcript', () => { showView('chapters'); setContentsMode('transcript', { focusSearch: true }); setReading(false); }, { hint: '/' });
   add('Transcript', 'Reading mode', () => { showView('chapters'); setContentsMode('transcript'); setReading(true); }, { hint: 'R', keywords: 'article read' });
   add('Notes', 'New note', () => { showView('notes'); el.noteInput.focus(); }, { hint: 'N' });
+  add('Notes', 'Share a study pack of this video', downloadStudyPack, { keywords: 'export friend file json' });
+  for (const times of [2, 3, 5]) add('Shadowing', `Repeat each line ${times} times`, () => setShadowPrefs({ times }), { keywords: 'speak practice' });
+  for (const rate of [0.5, 0.75, 1]) add('Shadowing', `Shadowing speed ${rate}×`, () => setShadowPrefs({ rate }), { keywords: 'speak practice slow' });
+  add('Shadowing', 'Stop shadowing', () => command('stopShadow'), { keywords: 'speak practice' });
   add('Notes', 'Export this video as a page', () => { showView('notes'); el.exportSheet.showPopover(); }, { keywords: 'markdown obsidian notion download' });
   add('Notes', 'Open the notes library', () => api.openLibrary(), { needsVideo: false });
   add('Notes', `Review notes${review.count ? ` (${review.count} due)` : ''}`, () => api.openLibrary('#review'), { needsVideo: false, keywords: 'spaced flashcards' });
