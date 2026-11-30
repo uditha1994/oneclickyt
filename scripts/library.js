@@ -15,6 +15,8 @@ const el = {
   syncLabel: $('#sync-label'),
   index: $('#index'),
   feed: $('#feed'),
+  words: $('#words'),
+  dropHint: $('#drop-hint'),
   empty: $('#empty'),
   emptyTitle: $('#empty-title'),
   emptyText: $('#empty-text'),
@@ -62,7 +64,7 @@ function createExtensionStore() {
     set: (values) => chrome.storage.local.set(values),
     remove: (keys) => chrome.storage.local.remove(keys),
     onChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && Object.keys(changes).some((key) => NOTE_KEY.test(key))) listener();
+      if (area === 'local' && Object.keys(changes).some((key) => NOTE_KEY.test(key) || key === 'vocab')) listener();
     }),
     getSync: async () => {
       const [{ syncNotes = false }, { syncStatus = null }] = await Promise.all([
@@ -103,6 +105,10 @@ function createPreviewStore() {
         { id: 'b4', t: 1032, text: 'Bookmark · Counting weights and biases', bookmark: true }
       ]
     },
+    vocab: { items: [
+      { id: 'w1', word: 'restraint', sentence: 'Restraint is the hardest part. Pick one accent colour and defend it.', alt: 'සංයමය අමාරුම කොටසයි.', lang: 'en', videoId: 'prev1ew', title: 'Designing calm interfaces', t: 160, meaning: 'holding back; self-control', addedAt: Date.now() - 2 * day },
+      { id: 'w2', word: 'predictable', sentence: 'When spacing is predictable, people stop noticing it.', alt: '', lang: 'en', videoId: 'prev1ew', title: 'Designing calm interfaces', t: 54, meaning: '', addedAt: Date.now() - 5 * day }
+    ] },
     'notes:rfscVS0vtbw': {
       title: 'Learn Python - Full Course for Beginners', author: 'freeCodeCamp.org',
       updatedAt: Date.now() - 9 * day,
@@ -126,7 +132,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.12.0'
+    version: '1.13.0'
   };
 }
 
@@ -135,11 +141,13 @@ function createPreviewStore() {
 // ---------------------------------------------------------------------------
 let videos = []; // [{ id, key, title, author, updatedAt, items }]
 let editing = null; // note id being edited; re-renders wait while it's open
-let filter = 'all'; // all | bookmarks | clips
+let filter = 'all'; // all | bookmarks | clips | words
+let vocab = []; // saved words: { id, word, sentence, alt, lang, videoId, title, t, meaning, addedAt }
 let refreshPending = false;
 
 async function load() {
   const all = await store.getAll();
+  vocab = all.vocab?.items || [];
   videos = Object.entries(all)
     .filter(([key, value]) => NOTE_KEY.test(key) && Array.isArray(value?.items) && value.items.length)
     .map(([key, value]) => ({
@@ -283,6 +291,10 @@ function render() {
     refreshPending = true;
     return;
   }
+  const wordsView = filter === 'words';
+  el.feed.hidden = wordsView;
+  el.words.hidden = !wordsView;
+  if (wordsView) renderWords();
   refreshPending = false;
   const query = el.search.value.trim();
   const pattern = query ? new RegExp(escapeRegExp(query), 'gi') : null;
@@ -293,20 +305,24 @@ function render() {
   const clips = count((n) => n.end);
 
   el.stats.textContent = total
-    ? [plural(total, 'note'), plural(videos.length, 'video'), bookmarks && plural(bookmarks, 'bookmark'), clips && plural(clips, 'clip')]
+    ? [plural(total, 'note'), plural(videos.length, 'video'), bookmarks && plural(bookmarks, 'bookmark'), clips && plural(clips, 'clip'), vocab.length && plural(vocab.length, 'word')]
       .filter(Boolean).join(' · ')
     : 'Nothing saved yet';
-  document.body.classList.toggle('is-empty', !videos.length);
+  document.body.classList.toggle('is-empty', !videos.length && !vocab.length);
   el.exportMd.disabled = el.backup.disabled = !videos.length;
 
-  el.empty.hidden = shown.length > 0;
+  el.empty.hidden = shown.length > 0 || wordsView;
   if (!shown.length) {
     const filtered = videos.length > 0;
     el.emptyTitle.textContent = filtered ? 'Nothing matches' : 'No notes yet';
     el.emptyText.hidden = filtered;
   }
 
-  el.feed.replaceChildren(...shown.map(({ video, items }) => renderCard(video, items, pattern)));
+  el.feed.replaceChildren(...(wordsView ? [] : shown.map(({ video, items }) => renderCard(video, items, pattern))));
+  if (wordsView) {
+    el.index.replaceChildren();
+    return;
+  }
   el.index.replaceChildren(...shown.map(({ video, items }) => {
     const li = document.createElement('li');
     const link = document.createElement('a');
@@ -372,9 +388,14 @@ function renderCard(video, items, pattern) {
     download(videoPage(video), `${(video.title || 'video').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80)}.md`, 'text/markdown');
     toast(`Saved “${video.title}” as a page`);
   });
+  const pack = button('Share as a study pack (a file a friend can import)', 'pack');
+  pack.addEventListener('click', () => {
+    download(JSON.stringify(studyPack(video), null, 2), `${(video.title || 'video').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80)}.oneclickyt.json`, 'application/json');
+    toast('Study pack saved — send the file to a friend');
+  });
   const remove = button('Delete all notes for this video', 'trash', { title: 'Delete all notes for this video' });
   remove.addEventListener('click', () => deleteVideo(video));
-  actions.append(copy, page, remove);
+  actions.append(copy, page, pack, remove);
   head.append(thumb, meta, actions);
 
   const list = document.createElement('ol');
@@ -434,6 +455,91 @@ function renderNote(video, note, pattern) {
 
   li.append(time, text, tools);
   return li;
+}
+
+// ---------------------------------------------------------------------------
+// Words: vocabulary saved from transcripts
+// ---------------------------------------------------------------------------
+function renderWords() {
+  const query = el.search.value.trim();
+  const pattern = query ? new RegExp(escapeRegExp(query), 'i') : null;
+  const list = [...vocab]
+    .filter((w) => !pattern || pattern.test(`${w.word} ${w.meaning} ${w.sentence} ${w.title}`))
+    .sort((a, b) => b.addedAt - a.addedAt);
+  if (!list.length) {
+    const empty = document.createElement('p');
+    empty.className = 'words-empty';
+    empty.textContent = vocab.length ? 'No words match.' : 'No words yet. In a transcript, double-click a word (or select it in reading mode) and press Save word.';
+    el.words.replaceChildren(empty);
+    return;
+  }
+  el.words.replaceChildren(...list.map((w) => {
+    const card = document.createElement('article');
+    card.className = 'word-card';
+    const head = document.createElement('div');
+    const h3 = document.createElement('h3');
+    h3.textContent = w.word;
+    const meaning = document.createElement('input');
+    meaning.value = w.meaning || '';
+    meaning.placeholder = 'Add a meaning…';
+    meaning.setAttribute('aria-label', `Meaning of ${w.word}`);
+    meaning.addEventListener('change', () => updateWord(w.id, { meaning: meaning.value.trim().slice(0, 200) }));
+    head.append(h3, meaning);
+
+    const body = document.createElement('div');
+    const sentence = document.createElement('p');
+    sentence.className = 'word-sentence';
+    highlight(sentence, w.sentence, new RegExp(escapeRegExp(w.word), 'gi'));
+    body.append(sentence);
+    if (w.alt) {
+      const alt = document.createElement('p');
+      alt.className = 'word-alt';
+      alt.textContent = w.alt;
+      body.append(alt);
+    }
+    const meta = document.createElement('p');
+    meta.className = 'word-meta';
+    const link = document.createElement('a');
+    link.href = watchUrl(w.videoId, w.t);
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = `${formatTime(w.t)} · ${w.title || 'video'}`;
+    meta.append(link);
+    body.append(meta);
+
+    const remove = button(`Delete the word ${w.word}`, 'x');
+    remove.addEventListener('click', () => deleteWord(w));
+    card.append(head, body, remove);
+    return card;
+  }));
+}
+
+async function saveVocab(next) {
+  vocab = next;
+  await store.setRaw({ vocab: { items: next } });
+}
+
+function updateWord(id, change) {
+  saveVocab(vocab.map((w) => (w.id === id ? { ...w, ...change } : w)));
+  toast('Saved');
+}
+
+async function deleteWord(word) {
+  const before = vocab;
+  await saveVocab(vocab.filter((w) => w.id !== word.id));
+  render();
+  toast(`Deleted “${word.word}”`, { action: 'Undo', onAction: () => saveVocab(before).then(render) });
+}
+
+// ---------------------------------------------------------------------------
+// Study packs: one video's notes, clips and words, to share
+// ---------------------------------------------------------------------------
+function studyPack(video) {
+  return {
+    app: 'OneClickYT', kind: 'study-pack', version: store.version, exportedAt: new Date().toISOString(),
+    video: { id: video.id, title: video.title, author: video.author },
+    notes: video.items.map(cleanNote), vocab: vocab.filter((w) => w.videoId === video.id)
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -554,11 +660,25 @@ async function restore(file) {
     toast('That file isn’t a OneClickYT backup');
     return;
   }
-  const incoming = payload?.kind === 'notes-backup' ? payload.notes : null;
+  // A study pack is one video's notes (and words) in the same shape as a backup entry.
+  let incoming = payload?.kind === 'notes-backup' ? payload.notes : null;
+  let incomingWords = [];
+  if (payload?.kind === 'study-pack' && /^[\w-]{6,20}$/.test(payload.video?.id || '')) {
+    incoming = { [`notes:${payload.video.id}`]: { title: payload.video.title, author: payload.video.author, items: payload.notes || [] } };
+    incomingWords = Array.isArray(payload.vocab) ? payload.vocab : [];
+  }
   if (!incoming || typeof incoming !== 'object') {
-    toast('That file isn’t a OneClickYT backup');
+    toast('That file isn’t a OneClickYT backup or study pack');
     return;
   }
+  // Words: add the ones not already saved.
+  const knownWords = new Set(vocab.map((w) => w.id));
+  const freshWords = incomingWords.filter((w) => w && typeof w.word === 'string' && typeof w.id === 'string' && !knownWords.has(w.id))
+    .map(({ id, word, sentence, alt, lang, videoId, title, t, meaning }) => ({
+      id, word: word.slice(0, 60), sentence: String(sentence || '').slice(0, 500), alt: String(alt || '').slice(0, 500), lang: String(lang || ''),
+      videoId: String(videoId || ''), title: String(title || ''), t: Number(t) || 0, meaning: String(meaning || '').slice(0, 200), addedAt: Date.now()
+    }));
+  if (freshWords.length) await saveVocab([...vocab, ...freshWords]);
   const existing = new Map(videos.map((video) => [video.key, video]));
   const updates = {};
   let added = 0;
@@ -577,12 +697,14 @@ async function restore(file) {
       items: [...(current?.items || []), ...fresh.map(cleanNote)]
     };
   }
-  if (!added) {
+  if (!added && !freshWords.length) {
     toast('Nothing new — those notes are already here');
     return;
   }
-  await store.set(updates);
-  toast(`Restored ${plural(added, 'note')} from ${plural(Object.keys(updates).length, 'video')}`);
+  if (added) await store.set(updates);
+  const parts = [added && plural(added, 'note'), freshWords.length && plural(freshWords.length, 'word')].filter(Boolean).join(' and ');
+  toast(payload.kind === 'study-pack' ? `Imported ${parts} from “${payload.video.title || 'a video'}”` : `Restored ${parts}`);
+  render();
 }
 
 // ---------------------------------------------------------------------------
@@ -605,6 +727,7 @@ function renderReviewText(note, reveal) {
   const word = el.clozeToggle.checked ? clozeWord(note) : null;
   reviewSession.cloze = word && !reveal ? word : null;
   el.reviewReveal.hidden = !word || reveal;
+  el.reviewReveal.firstChild.textContent = 'Show the word ';
   if (!word) {
     el.reviewText.textContent = note.text;
     return;
@@ -650,6 +773,12 @@ function showReviewCard() {
     refreshReviewButton();
     return;
   }
+  if (item.kind === 'word') {
+    showWordCard(item);
+    return;
+  }
+  el.reviewText.classList.remove('word');
+  reviewSession.answer?.remove();
   const { videoId, video: record, note } = item;
   el.reviewVideo.href = watchUrl(videoId);
   el.reviewThumb.src = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
@@ -658,6 +787,45 @@ function showReviewCard() {
   el.reviewTime.href = watchUrl(videoId, note.t);
   el.reviewTime.replaceChildren(...(note.end ? [icon('loop')] : note.bookmark ? [icon('star')] : []), timeLabel(note));
   renderReviewText(note, false);
+  const days = OneClickReview.nextInterval(reviewSession.state[item.key]);
+  el.reviewNext.textContent = `in ${plural(days, 'day')}`;
+  el.grades.find((b) => b.dataset.grade === 'good')?.focus();
+}
+
+// A saved word: the word first; Space shows its meaning, sentence and translation.
+function showWordCard(item, reveal = false) {
+  const { word } = item;
+  el.reviewVideo.href = watchUrl(word.videoId);
+  el.reviewThumb.src = `https://i.ytimg.com/vi/${word.videoId}/mqdefault.jpg`;
+  el.reviewVideoTitle.textContent = word.title || 'Saved word';
+  el.reviewVideoChannel.textContent = 'Word from the transcript';
+  el.reviewTime.href = watchUrl(word.videoId, word.t);
+  el.reviewTime.replaceChildren(icon('word'), formatTime(word.t));
+  el.reviewText.classList.add('word');
+  el.reviewText.textContent = word.word;
+  reviewSession.answer?.remove();
+  reviewSession.cloze = reveal ? null : 'word';
+  el.reviewReveal.hidden = reveal;
+  el.reviewReveal.firstChild.textContent = 'Show the meaning ';
+  if (reveal) {
+    const answer = document.createElement('div');
+    answer.className = 'review-answer';
+    const meaning = document.createElement('p');
+    meaning.className = 'meaning';
+    meaning.textContent = word.meaning || 'No meaning saved — add one in Words';
+    const sentence = document.createElement('p');
+    sentence.className = 'sentence';
+    highlight(sentence, word.sentence, new RegExp(escapeRegExp(word.word), 'gi'));
+    answer.append(meaning, sentence);
+    if (word.alt) {
+      const alt = document.createElement('p');
+      alt.className = 'alt';
+      alt.textContent = word.alt;
+      answer.append(alt);
+    }
+    el.reviewText.after(answer);
+    reviewSession.answer = answer;
+  }
   const days = OneClickReview.nextInterval(reviewSession.state[item.key]);
   el.reviewNext.textContent = `in ${plural(days, 'day')}`;
   el.grades.find((b) => b.dataset.grade === 'good')?.focus();
@@ -752,7 +920,8 @@ async function toggleSync() {
   el.grades.forEach((btn) => btn.addEventListener('click', () => gradeReview(btn.dataset.grade)));
   const reveal = () => {
     const item = reviewSession.items[reviewSession.index];
-    if (item) renderReviewText(item.note, true);
+    if (item?.kind === 'word') showWordCard(item, true);
+    else if (item) renderReviewText(item.note, true);
   };
   el.reviewReveal.addEventListener('click', reveal);
   try { el.clozeToggle.checked = localStorage.getItem('oneclickyt-cloze') !== 'off'; } catch { /* storage blocked */ }
@@ -779,10 +948,31 @@ async function toggleSync() {
   el.exportMd.addEventListener('click', exportMarkdown);
   el.backup.addEventListener('click', backup);
   el.restore.addEventListener('click', () => el.restoreFile.click());
-  el.restoreFile.addEventListener('change', () => {
-    const [file] = el.restoreFile.files;
-    if (file) restore(file);
+  el.restoreFile.addEventListener('change', async () => {
+    for (const file of el.restoreFile.files) await restore(file);
     el.restoreFile.value = '';
+  });
+  // Drop a study pack or backup anywhere on the page.
+  let dragDepth = 0;
+  const hasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
+  document.addEventListener('dragenter', (event) => {
+    if (!hasFiles(event)) return;
+    dragDepth += 1;
+    el.dropHint.hidden = false;
+  });
+  document.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) el.dropHint.hidden = true;
+  });
+  document.addEventListener('dragover', (event) => { if (hasFiles(event)) event.preventDefault(); });
+  document.addEventListener('drop', async (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth = 0;
+    el.dropHint.hidden = true;
+    for (const file of event.dataTransfer.files) {
+      if (/\.json$/i.test(file.name) || file.type === 'application/json') await restore(file);
+    }
   });
 
   document.addEventListener('keydown', (event) => {
