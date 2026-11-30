@@ -27,6 +27,9 @@
     <symbol id="i-review" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="13" height="15" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v12"/><path d="M8 13l2 2 4-4"/></symbol>
     <symbol id="i-word" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 9 5l5 14M5.8 14h6.4"/><path d="M15 9.5h5M17.5 7v13"/></symbol>
     <symbol id="i-pack" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-cards" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="13" height="14" rx="2"/><path d="M8 3.5h11a2 2 0 0 1 2 2V16"/><path d="M7 12h5M7 16h3"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h10l4 4v13H5z"/><path d="M14.5 3.5v4.5H19M8.5 12.5h7M8.5 16h5"/></symbol>
   </svg>
 
@@ -43,13 +46,14 @@
       </label>
       <div class="top-actions">
         <button type="button" class="btn review-btn" id="review-open" hidden><svg><use href="#i-review"/></svg><span class="label">Review</span><em id="review-count">0</em></button>
-        <button type="button" class="btn ghost sync" id="sync" aria-pressed="false" title="Sync notes across computers signed in to this Chrome profile"><svg><use href="#i-cloud"/></svg><span class="label" id="sync-label">Sync off</span></button>
+        <button type="button" class="btn ghost sync" id="sync" aria-pressed="false" title="Sync notes and saved words across computers signed in to this Chrome profile"><svg><use href="#i-cloud"/></svg><span class="label" id="sync-label">Sync off</span></button>
         <select id="sort" aria-label="Sort videos">
           <option value="recent">Recently updated</option>
           <option value="title">Title A–Z</option>
           <option value="count">Most notes</option>
         </select>
         <button type="button" class="btn" id="export-md" title="Every video’s notes in one Markdown file, with clickable timestamps"><svg><use href="#i-download"/></svg>Export<span class="label-long">&nbsp;Markdown</span></button>
+        <button type="button" class="btn ghost" id="anki-open" aria-label="Anki" title="Notes, clips and saved words as Anki flashcards"><svg><use href="#i-cards"/></svg><span class="label">Anki</span></button>
         <button type="button" class="btn ghost" id="backup" aria-label="Backup" title="Save all notes as a JSON backup you can restore later"><svg><use href="#i-archive"/></svg><span class="label">Backup</span></button>
         <button type="button" class="btn ghost" id="restore" aria-label="Import" title="Import a backup or a friend’s study pack (.json). You can also drop the file anywhere on this page. Existing notes are kept."><svg><use href="#i-upload"/></svg><span class="label">Import</span></button>
         <input type="file" id="restore-file" accept="application/json,.json" multiple hidden>
@@ -66,6 +70,7 @@
           <button type="button" class="seg-btn" data-filter="bookmarks" aria-pressed="false"><svg><use href="#i-star"/></svg>Bookmarks</button>
           <button type="button" class="seg-btn" data-filter="clips" aria-pressed="false"><svg><use href="#i-loop"/></svg>Clips</button>
           <button type="button" class="seg-btn" data-filter="words" aria-pressed="false"><svg><use href="#i-word"/></svg>Words</button>
+          <button type="button" class="seg-btn" data-filter="lines" aria-pressed="false" title="Lines you practised with the speaking check"><svg><use href="#i-mic"/></svg>Speaking</button>
         </div>
       </div>
       <ol class="index" id="index"></ol>
@@ -110,11 +115,36 @@
     </div>
   </dialog>
 
+  <dialog class="review anki" id="anki" aria-labelledby="anki-title">
+    <header class="review-head">
+      <h2 id="anki-title">Export to Anki</h2>
+      <button type="button" class="icon-btn" id="anki-close" aria-label="Close" style="margin-left:auto"><svg><use href="#i-x"/></svg></button>
+    </header>
+    <fieldset class="anki-parts">
+      <legend>Make cards from</legend>
+      <label class="anki-part"><input type="checkbox" data-anki="words" checked><svg><use href="#i-word"/></svg><span><b>Words</b><small>Word and sentence in front, meaning and translation behind</small></span><em id="anki-count-words">0</em></label>
+      <label class="anki-part"><input type="checkbox" data-anki="notes" checked><svg><use href="#i-note"/></svg><span><b>Notes</b><small>One key word hidden, like Quiz me</small></span><em id="anki-count-notes">0</em></label>
+      <label class="anki-part"><input type="checkbox" data-anki="clips" checked><svg><use href="#i-loop"/></svg><span><b>Clips</b><small>With a link that plays just the clip</small></span><em id="anki-count-clips">0</em></label>
+      <label class="anki-part"><input type="checkbox" data-anki="bookmarks"><svg><use href="#i-star"/></svg><span><b>Bookmarks</b><small>Usually just a chapter name</small></span><em id="anki-count-bookmarks">0</em></label>
+    </fieldset>
+    <label class="anki-scope" id="anki-scope-row" hidden><input type="checkbox" id="anki-scope" checked> <span id="anki-scope-text">Only what the search shows</span></label>
+    <label class="anki-scope" title="Uses YouTube’s thumbnail, so it shows when you study online (Anki desktop, AnkiDroid, AnkiMobile)"><input type="checkbox" id="anki-thumbs"> <span>Video thumbnail on the back of each card <small>(shows when online)</small></span></label>
+    <label class="anki-deck">Deck <input id="anki-deck" value="OneClickYT" maxlength="60" spellcheck="false" autocomplete="off"><small>Cards go into <b id="anki-deck-preview">OneClickYT::Words</b></small></label>
+    <div class="anki-preview" id="anki-preview" aria-label="First card"></div>
+    <ol class="anki-steps">
+      <li>Download the file.</li>
+      <li>In Anki: <b>File → Import</b>, pick it, then <b>Import</b>. Keep the note type on <b>Basic</b>.</li>
+      <li>Export again any time: cards you already have are matched, not copied.</li>
+    </ol>
+    <button type="button" class="btn" id="anki-download"><svg><use href="#i-download"/></svg><span id="anki-download-text">Download 0 cards</span></button>
+  </dialog>
+
   <div class="drop-hint" id="drop-hint" hidden><div><svg><use href="#i-pack"/></svg><b>Drop to import</b><span>A study pack or a OneClickYT backup</span></div></div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-action" hidden>Undo</button></div>
 
   <script src="scripts/review.js"></script>
+  <script src="scripts/anki.js"></script>
   <script src="scripts/library.js"></script>
 </body>
 </html>

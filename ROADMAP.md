@@ -46,6 +46,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Auto chapters | YouTube (some videos only) | **v1.12** |
 | Vocabulary + shadowing | Language Reactor, LingQ | **v1.13** |
 | Shareable study packs | Quizlet sets, Anki decks | **v1.13** |
+| Anki export | Language Reactor, Readwise | **v1.14** |
+| Pronunciation check | ELSA, Language Reactor | **v1.14** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -165,10 +167,38 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 3. **Study packs**: `.oneclickyt.json` files with one video's notes, clips and words; export from the popup or the
    library, import with Import or by dropping files on the library (merged by id, nothing overwritten).
 
+## v1.14 — built now (Take it further)
+1. **Anki export** (`scripts/anki.js`): words, notes, clips and (optionally) bookmarks as a tab-separated file with
+   Anki's file headers — GUID, deck and tags columns. Words: word + sentence in front, meaning, translation and a link
+   behind; notes hide their Quiz me word; clips link to an embed that plays only the clip. Stable GUIDs mean exporting
+   again updates the cards instead of copying them. From the library (with counts, a deck name, "only what's shown" and
+   a preview of the first card) or one video from the popup.
+2. **Sync saved words** across computers with notes: 16 hashed buckets in `chrome.storage.sync` in a compact form
+   (sentences cut to 120 characters there only), the later edit wins per word, deletions travel as markers that an Undo
+   can beat, and words use at most 48 KB so notes keep room. Tested with a two-computer simulation (join, edit, delete,
+   undo, ties, overflow).
+3. **Speaking check** in shadowing: a practice card follows the content script's phases; during your turn it records
+   (to play back), measures how long you spoke against the speaker, and — where the browser has speech recognition —
+   lines your words up with the line's (longest common subsequence, one-letter slips allowed) for a score. In Brave
+   (no speech service) it falls back to pace and playback and says so. The microphone is granted once on `mic.html`.
+
+## v1.15 — built now (Keep practising)
+1. **Review progress on every computer**: `reviewState` syncs in 4 `review:*` items as `[step, dueMinute, gradedMinute]`
+   (−1 = done with it); the most recent grading wins per card, ties resolve the same way everywhere, at most 12 KB with
+   the most recently graded first. Every grading now records `at`, and the library re-reads the schedule before saving
+   a grade. Two-computer simulation: join, later grading wins, retired cards, a grade travelling, idle with no writes,
+   overflow within budget.
+2. **Speaking history** (`speech` in local storage, 500 lines plus every saved one): tries, last and best score per
+   line. Under 70 % puts a line into spaced review unless you took it out; the card's 🕘 button toggles it. The library
+   gets a **Speaking** view (score, tries, last practised, review toggle, forget with Undo) and "say it out loud" review
+   cards with a link to hear the moment.
+3. **Anki thumbnails**: an option to add the video's thumbnail to the back of each card (a YouTube image URL — no
+   `.apkg` or media folder needed; shown when studying online).
+
 ## Next
-- **Anki export**: notes, clips and words as an Anki-ready deck (tab-separated, with links back to the moment).
-- **Sync saved words** across computers, like notes.
-- **Speaking check** in shadowing: compare what you said with the line (opt-in, uses the microphone).
+- **Speaking check in review**: say a line card's text into the microphone right in the library and score it there.
+- **Review heatmap**: a calendar of the days you reviewed and practised, with a streak.
+- **Anki frames**: the exact frame at each note's moment (needs capturing frames while the video plays, then an `.apkg`).
 
 ## Later
 - **AI summary and questions** from the transcript (needs an API key or a local model).

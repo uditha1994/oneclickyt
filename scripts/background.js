@@ -223,9 +223,13 @@ async function setSyncStatus(extra = {}) {
     chrome.storage.sync.get(null), chrome.storage.local.get(SYNC_STATUS)
   ]);
   const synced = Object.entries(remote).filter(([key, value]) => NOTE_KEY.test(key) && value?.items?.length).length;
+  const words = Object.entries(remote).filter(([key]) => WORD_KEY.test(key)).reduce((n, [, value]) => n + (value?.w?.length || 0), 0);
   const tooBig = extra.tooBig ?? previous.tooBig ?? [];
-  const state = extra.state || (tooBig.length ? 'partial' : 'ok');
-  await chrome.storage.local.set({ [SYNC_STATUS]: { state, synced, tooBig, at: Date.now(), error: extra.error || '' } });
+  const wordsLocal = extra.wordsLocal ?? previous.wordsLocal ?? 0;
+  const reviewLocal = extra.reviewLocal ?? previous.reviewLocal ?? 0;
+  const reviews = Object.entries(remote).filter(([key]) => REVIEW_KEY.test(key)).reduce((n, [, value]) => n + Object.keys(value?.e || {}).length, 0);
+  const state = extra.state || (tooBig.length || wordsLocal ? 'partial' : 'ok');
+  await chrome.storage.local.set({ [SYNC_STATUS]: { state, synced, words, wordsLocal, reviews, reviewLocal, tooBig, at: Date.now(), error: extra.error || '' } });
 }
 
 // Merge every given key between local and sync storage, writing each side once.
@@ -296,7 +300,237 @@ async function syncAll() {
   const [local, remote] = await Promise.all([chrome.storage.local.get(null), chrome.storage.sync.get(null)]);
   const keys = [...new Set([...Object.keys(local), ...Object.keys(remote)])].filter((key) => NOTE_KEY.test(key));
   const { full, tooBig } = await syncKeys(keys);
-  await setSyncStatus(full ? { state: 'full', tooBig } : { tooBig });
+  const words = await syncWords();
+  const review = await syncReview();
+  const extra = { tooBig, wordsLocal: words.localOnly, reviewLocal: review.localOnly };
+  await setSyncStatus(full || words.full || review.full ? { state: 'full', ...extra } : extra);
+}
+
+// ---- Saved words sync -------------------------------------------------------------
+// Words live locally as one `vocab` list (up to 2,000). In sync storage they're spread over
+// 16 items, `vocab:0` … `vocab:f`, picked by a hash of the word's id, in a compact form:
+//   { v: { videoId: title }, w: [[id, word, meaning, sentence, alt, lang, videoId, t, addedAt, editedAt]], d: { id: deletedAt } }
+// Sentences are cut to 120 characters there and translations to 100 (they never change after
+// saving, so the full ones stay wherever they were saved). The same word edited on two computers
+// keeps the later edit; a deletion travels as a marker (60 days, also kept here) and beats any copy
+// saved before it, so an Undo, which re-saves the word with a new edit time, still wins. Words get
+// at most 48 KB of the ~100 KB sync storage (less when notes need it); each bucket syncs its newest
+// words that fit and keeps the rest on this computer (reported as wordsLocal).
+const WORD_KEY = /^vocab:[0-9a-f]$/;
+const WORD_KEYS = [...'0123456789abcdef'].map((b) => `vocab:${b}`);
+const WORD_TOMBS = 'syncWordTombs'; // local: { id: deletedAt } deletions made here
+const WORD_BUDGET = 48 * 1024;
+const wordBucket = (id) => {
+  let h = 0;
+  for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `vocab:${(h % 16).toString(16)}`;
+};
+const wordStamp = (w) => w.editedAt || w.addedAt || 0;
+const byAdded = (a, b) => (a.addedAt || 0) - (b.addedAt || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const encodeWord = (w) => [w.id, w.word, w.meaning || '', String(w.sentence || '').slice(0, 120), String(w.alt || '').slice(0, 100),
+  w.lang || '', w.videoId || '', Math.floor(w.t || 0), w.addedAt || 0, w.editedAt || 0];
+function decodeBucket(record) {
+  const titles = record?.v || {};
+  return (record?.w || []).filter(Array.isArray).map(([id, word, meaning, sentence, alt, lang, videoId, t, addedAt, editedAt]) => ({
+    id: String(id), word: String(word || ''), meaning: String(meaning || ''), sentence: String(sentence || ''), alt: String(alt || ''),
+    lang: String(lang || ''), videoId: String(videoId || ''), title: String(titles[videoId] || ''), t: Number(t) || 0,
+    addedAt: Number(addedAt) || 0, ...(editedAt ? { editedAt: Number(editedAt) } : {})
+  }));
+}
+
+// Merge local words with every sync bucket, writing each side only where it changed.
+async function syncWords(removedIds = new Set()) {
+  const [local, remote] = await Promise.all([
+    chrome.storage.local.get(['vocab', WORD_TOMBS]), chrome.storage.sync.get(WORD_KEYS)
+  ]);
+  const now = Date.now();
+  const localItems = Array.isArray(local.vocab?.items) ? local.vocab.items : [];
+  const deleted = {};
+  const remoteWords = new Map();
+  for (const key of WORD_KEYS) {
+    for (const [id, at] of Object.entries(remote[key]?.d || {})) deleted[id] = Math.max(deleted[id] || 0, Number(at) || 0);
+    for (const word of decodeBucket(remote[key])) remoteWords.set(word.id, word);
+  }
+  // Deletions made here are kept until they expire, so one lost in a race is sent again.
+  const tombs = { ...(local[WORD_TOMBS] || {}) };
+  for (const id of removedIds) if (!(id in deleted) && !(id in tombs)) tombs[id] = now;
+  for (const [id, at] of Object.entries(tombs)) {
+    if (now - at >= TOMB_TTL) delete tombs[id];
+    else deleted[id] = Math.max(deleted[id] || 0, at);
+  }
+  for (const [id, at] of Object.entries(deleted)) if (now - at >= TOMB_TTL) delete deleted[id];
+
+  // The newer copy wins; on a tie, the same copy on every computer (so they agree).
+  const merged = new Map(remoteWords);
+  for (const word of localItems) {
+    const other = merged.get(word.id);
+    const mine = !other || wordStamp(word) > wordStamp(other)
+      || (wordStamp(word) === wordStamp(other) && JSON.stringify(encodeWord(word)) >= JSON.stringify(encodeWord(other)));
+    // Taking the other copy: keep the full sentence and translation saved here.
+    merged.set(word.id, mine ? word : { ...other, sentence: word.sentence || other.sentence, alt: word.alt || other.alt, title: word.title || other.title });
+  }
+  for (const [id, word] of merged) {
+    if (!(id in deleted)) continue;
+    if (wordStamp(word) > deleted[id]) { // restored (Undo) after it was deleted
+      delete deleted[id];
+      delete tombs[id];
+    } else {
+      merged.delete(id);
+    }
+  }
+  const items = [...merged.values()].sort(byAdded).slice(-2000);
+  if (!same(items, localItems)) await chrome.storage.local.set({ vocab: { ...(local.vocab || {}), items } });
+
+  // Back to the buckets: newest words first, as many as fit in this bucket's share.
+  const all = await chrome.storage.sync.get(null);
+  const others = Object.entries(all).reduce((n, [key, value]) => n + (WORD_KEY.test(key) ? 0 : itemSize(key, value)), 0);
+  const quota = chrome.storage.sync.QUOTA_BYTES || 102400;
+  const perBucket = Math.max(512, Math.min(ITEM_LIMIT, Math.floor(Math.min(WORD_BUDGET, quota - others - 4096) / WORD_KEYS.length)));
+  const buckets = new Map(WORD_KEYS.map((key) => [key, { words: [], d: {} }]));
+  for (const word of items) buckets.get(wordBucket(word.id)).words.push(word);
+  for (const [id, at] of Object.entries(deleted)) buckets.get(wordBucket(id)).d[id] = at;
+  const remoteSet = {};
+  const remoteRemove = [];
+  let localOnly = 0;
+  for (const [key, { words, d }] of buckets) {
+    const newest = [...words].sort((a, b) => wordStamp(b) - wordStamp(a) || byAdded(b, a));
+    let record = null;
+    for (let n = newest.length; n >= 0; n -= 1) {
+      const kept = newest.slice(0, n).sort(byAdded);
+      const v = {};
+      for (const w of kept) if (w.videoId && w.title) v[w.videoId] = w.title.slice(0, 120);
+      record = { v, w: kept.map(encodeWord), d };
+      if (itemSize(key, record) <= perBucket) {
+        localOnly += newest.length - n;
+        break;
+      }
+      // Too big even with fewer words: shrink faster on big buckets.
+      if (n > 40) n = Math.max(1, Math.floor(n * 0.9) + 1);
+    }
+    const empty = !record.w.length && !Object.keys(d).length;
+    if (empty) {
+      if (remote[key]) remoteRemove.push(key);
+    } else if (!same(record, remote[key])) {
+      remoteSet[key] = record;
+    }
+  }
+  if (remoteRemove.length) await chrome.storage.sync.remove(remoteRemove);
+  let full = false;
+  try {
+    if (Object.keys(remoteSet).length) await chrome.storage.sync.set(remoteSet);
+  } catch (error) {
+    if (!/quota/i.test(String(error))) throw error;
+    full = true;
+  }
+  if (!same(tombs, local[WORD_TOMBS] || {})) {
+    if (Object.keys(tombs).length) await chrome.storage.local.set({ [WORD_TOMBS]: tombs });
+    else await chrome.storage.local.remove(WORD_TOMBS);
+  }
+  return { full, localOnly };
+}
+
+let wordTimer = null;
+const wordRemoved = new Set();
+function queueWordChange(change) {
+  const after = new Set((change.newValue?.items || []).map((w) => w.id));
+  for (const w of change.oldValue?.items || []) if (!after.has(w.id)) wordRemoved.add(w.id);
+  for (const id of after) wordRemoved.delete(id); // put back before the batch went out (Undo)
+  clearTimeout(wordTimer);
+  wordTimer = setTimeout(() => {
+    const removed = new Set(wordRemoved);
+    wordRemoved.clear();
+    inSyncChain(async () => {
+      if (!(await isSyncOn())) return;
+      const { full, localOnly } = await syncWords(removed);
+      await setSyncStatus(full ? { state: 'full', wordsLocal: localOnly } : { wordsLocal: localOnly });
+    });
+  }, 1500);
+}
+
+// ---- Review progress sync ---------------------------------------------------------
+// The spaced-review schedule (`reviewState` in local storage) follows you too, in 4 items
+// `review:0` … `review:3`: { e: { key: [step (-1 = done with it), dueMinute, gradedMinute] } }.
+// For each note or word the most recent grading wins. At most 12 KB (the most recently graded
+// first); older entries stay on this computer. Nothing is ever deleted: an entry for a note that
+// no longer exists is ignored by the review.
+const REVIEW_KEY = /^review:[0-3]$/;
+const REVIEW_KEYS = ['review:0', 'review:1', 'review:2', 'review:3'];
+const REVIEW_BUDGET = 12 * 1024;
+const MINUTE = 60000;
+const hashBucket = (text, n) => {
+  let h = 0;
+  for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h % n;
+};
+const encodeReview = (entry) => [entry.retired ? -1 : entry.step ?? 0, Math.round((entry.due || 0) / MINUTE), Math.round((entry.at || 0) / MINUTE)];
+const decodeReview = ([step, due, at]) => (step === -1
+  ? { step: 0, due: due * MINUTE, at: at * MINUTE, retired: true }
+  : { step, due: due * MINUTE, at: at * MINUTE });
+
+async function syncReview() {
+  const [{ reviewState: localState = {} }, all] = await Promise.all([
+    chrome.storage.local.get('reviewState'), chrome.storage.sync.get(null)
+  ]);
+  const remote = {};
+  for (const key of REVIEW_KEYS) {
+    for (const [id, packed] of Object.entries(all[key]?.e || {})) {
+      if (Array.isArray(packed) && (!remote[id] || packed[2] > remote[id][2])) remote[id] = packed;
+    }
+  }
+  // The later grading wins; on a tie the same copy on every computer (the exact local one when equal).
+  const merged = { ...localState };
+  for (const [id, packed] of Object.entries(remote)) {
+    const mine = localState[id];
+    const local = mine && JSON.stringify(encodeReview(mine));
+    if (!mine || packed[2] > encodeReview(mine)[2] || (packed[2] === encodeReview(mine)[2] && JSON.stringify(packed) > local)) {
+      merged[id] = decodeReview(packed);
+    }
+  }
+  if (!same(merged, localState)) await chrome.storage.local.set({ reviewState: merged });
+
+  const others = Object.entries(all).reduce((n, [key, value]) => n + (REVIEW_KEY.test(key) ? 0 : itemSize(key, value)), 0);
+  const quota = chrome.storage.sync.QUOTA_BYTES || 102400;
+  const perBucket = Math.max(256, Math.min(ITEM_LIMIT, Math.floor(Math.min(REVIEW_BUDGET, quota - others - 4096) / REVIEW_KEYS.length)));
+  const buckets = REVIEW_KEYS.map(() => []);
+  const newest = Object.entries(merged).sort((a, b) => (b[1].at || 0) - (a[1].at || 0) || (a[0] < b[0] ? -1 : 1));
+  for (const [id, entry] of newest) buckets[hashBucket(id, REVIEW_KEYS.length)].push([id, encodeReview(entry)]);
+  const set = {};
+  const remove = [];
+  let localOnly = 0;
+  buckets.forEach((entries, i) => {
+    const key = REVIEW_KEYS[i];
+    const record = { e: {} };
+    let size = itemSize(key, record);
+    for (const [id, packed] of entries) {
+      const add = encoder.encode(JSON.stringify(id) + JSON.stringify(packed)).length + 2;
+      if (size + add > perBucket) { localOnly += 1; continue; }
+      record.e[id] = packed;
+      size += add;
+    }
+    if (!Object.keys(record.e).length) { if (all[key]) remove.push(key); }
+    else if (!same(record, all[key])) set[key] = record;
+  });
+  if (remove.length) await chrome.storage.sync.remove(remove);
+  let full = false;
+  try {
+    if (Object.keys(set).length) await chrome.storage.sync.set(set);
+  } catch (error) {
+    if (!/quota/i.test(String(error))) throw error;
+    full = true;
+  }
+  return { full, localOnly };
+}
+
+let reviewTimer = null;
+function queueReviewChange() {
+  clearTimeout(reviewTimer);
+  reviewTimer = setTimeout(() => {
+    inSyncChain(async () => {
+      if (!(await isSyncOn())) return;
+      const { full, localOnly } = await syncReview();
+      await setSyncStatus(full ? { state: 'full', reviewLocal: localOnly } : { reviewLocal: localOnly });
+    });
+  }, 2000);
 }
 
 // Local edits are batched: Chrome allows 120 sync writes a minute.
@@ -306,6 +540,7 @@ function queueLocalChange(key, change) {
   const removed = pendingKeys.get(key) || new Set();
   const after = new Set((change.newValue?.items || []).map((note) => note.id));
   for (const note of change.oldValue?.items || []) if (!after.has(note.id)) removed.add(note.id);
+  for (const id of after) removed.delete(id); // put back before the batch went out (Undo)
   pendingKeys.set(key, removed);
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
@@ -330,9 +565,19 @@ chrome.storage.onChanged.addListener((changes, area) => {
         await chrome.storage.local.set({ [SYNC_STATUS]: { state: 'pending', synced: 0, tooBig: [], at: Date.now() } });
         await syncAll();
       } else {
-        // Stop syncing; notes stay on every computer.
-        await chrome.storage.local.remove([SYNC_STATUS, TOMBS]);
+        // Stop syncing; notes and words stay on every computer.
+        await chrome.storage.local.remove([SYNC_STATUS, TOMBS, WORD_TOMBS]);
       }
+    });
+  }
+  if (area === 'local' && changes.vocab) queueWordChange(changes.vocab);
+  if (area === 'local' && changes.reviewState) queueReviewChange();
+  if (area === 'sync' && Object.keys(changes).some((key) => REVIEW_KEY.test(key))) queueReviewChange();
+  if (area === 'sync' && Object.keys(changes).some((key) => WORD_KEY.test(key))) {
+    inSyncChain(async () => {
+      if (!(await isSyncOn())) return;
+      const { full, localOnly } = await syncWords();
+      await setSyncStatus(full ? { state: 'full', wordsLocal: localOnly } : { wordsLocal: localOnly });
     });
   }
   const noteKeys = Object.keys(changes).filter((key) => NOTE_KEY.test(key));

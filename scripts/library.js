@@ -47,7 +47,20 @@ const el = {
   reviewDoneText: $('#review-done-text'),
   grades: [...document.querySelectorAll('[data-grade]')],
   clozeToggle: $('#cloze-toggle'),
-  reviewReveal: $('#review-reveal')
+  reviewReveal: $('#review-reveal'),
+  ankiOpen: $('#anki-open'),
+  anki: $('#anki'),
+  ankiClose: $('#anki-close'),
+  ankiParts: [...document.querySelectorAll('[data-anki]')],
+  ankiScopeRow: $('#anki-scope-row'),
+  ankiScope: $('#anki-scope'),
+  ankiThumbs: $('#anki-thumbs'),
+  ankiScopeText: $('#anki-scope-text'),
+  ankiDeck: $('#anki-deck'),
+  ankiDeckPreview: $('#anki-deck-preview'),
+  ankiPreview: $('#anki-preview'),
+  ankiDownload: $('#anki-download'),
+  ankiDownloadText: $('#anki-download-text')
 };
 
 const NOTE_KEY = /^notes:([\w-]{6,20})$/;
@@ -64,7 +77,7 @@ function createExtensionStore() {
     set: (values) => chrome.storage.local.set(values),
     remove: (keys) => chrome.storage.local.remove(keys),
     onChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && Object.keys(changes).some((key) => NOTE_KEY.test(key) || key === 'vocab')) listener();
+      if (area === 'local' && Object.keys(changes).some((key) => NOTE_KEY.test(key) || key === 'vocab' || key === 'speech')) listener();
     }),
     getSync: async () => {
       const [{ syncNotes = false }, { syncStatus = null }] = await Promise.all([
@@ -105,6 +118,10 @@ function createPreviewStore() {
         { id: 'b4', t: 1032, text: 'Bookmark · Counting weights and biases', bookmark: true }
       ]
     },
+    speech: { items: [
+      { id: 'prev1ew-540', videoId: 'prev1ew', title: 'Designing calm interfaces', author: 'Studio Notes', t: 54, end: 58, text: 'When spacing is predictable, people stop noticing it.', lang: 'en', tries: 4, best: 64, last: 64, practicedAt: Date.now() - 3 * day, saved: true, savedAt: Date.now() - 3 * day },
+      { id: 'prev1ew-1600', videoId: 'prev1ew', title: 'Designing calm interfaces', author: 'Studio Notes', t: 160, end: 165, text: 'Restraint is the hardest part. Pick one accent colour and defend it.', lang: 'en', tries: 2, best: 92, last: 92, practicedAt: Date.now() - day, saved: false }
+    ] },
     vocab: { items: [
       { id: 'w1', word: 'restraint', sentence: 'Restraint is the hardest part. Pick one accent colour and defend it.', alt: 'සංයමය අමාරුම කොටසයි.', lang: 'en', videoId: 'prev1ew', title: 'Designing calm interfaces', t: 160, meaning: 'holding back; self-control', addedAt: Date.now() - 2 * day },
       { id: 'w2', word: 'predictable', sentence: 'When spacing is predictable, people stop noticing it.', alt: '', lang: 'en', videoId: 'prev1ew', title: 'Designing calm interfaces', t: 54, meaning: '', addedAt: Date.now() - 5 * day }
@@ -128,11 +145,11 @@ function createPreviewStore() {
     set: async (values) => { Object.assign(data, structuredClone(values)); notify(); },
     remove: async (keys) => { [].concat(keys).forEach((key) => delete data[key]); notify(); },
     onChange: (listener) => listeners.push(listener),
-    getSync: async () => ({ on: syncOn, status: syncOn ? { state: 'ok', synced: 3, at: Date.now() } : null }),
+    getSync: async () => ({ on: syncOn, status: syncOn ? { state: 'ok', synced: 3, words: 2, reviews: 9, at: Date.now() } : null }),
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.13.2'
+    version: '1.15.0'
   };
 }
 
@@ -143,11 +160,13 @@ let videos = []; // [{ id, key, title, author, updatedAt, items }]
 let editing = null; // note id being edited; re-renders wait while it's open
 let filter = 'all'; // all | bookmarks | clips | words
 let vocab = []; // saved words: { id, word, sentence, alt, lang, videoId, title, t, meaning, addedAt }
+let speechLines = []; // practised lines: { id, videoId, title, t, end, text, lang, tries, best, saved, ... }
 let refreshPending = false;
 
 async function load() {
   const all = await store.getAll();
   vocab = all.vocab?.items || [];
+  speechLines = Array.isArray(all.speech?.items) ? all.speech.items : [];
   videos = Object.entries(all)
     .filter(([key, value]) => NOTE_KEY.test(key) && Array.isArray(value?.items) && value.items.length)
     .map(([key, value]) => ({
@@ -291,10 +310,11 @@ function render() {
     refreshPending = true;
     return;
   }
-  const wordsView = filter === 'words';
+  const wordsView = filter === 'words' || filter === 'lines';
   el.feed.hidden = wordsView;
   el.words.hidden = !wordsView;
-  if (wordsView) renderWords();
+  if (filter === 'lines') renderLines();
+  else if (wordsView) renderWords();
   refreshPending = false;
   const query = el.search.value.trim();
   const pattern = query ? new RegExp(escapeRegExp(query), 'gi') : null;
@@ -308,7 +328,7 @@ function render() {
     ? [plural(total, 'note'), plural(videos.length, 'video'), bookmarks && plural(bookmarks, 'bookmark'), clips && plural(clips, 'clip'), vocab.length && plural(vocab.length, 'word')]
       .filter(Boolean).join(' · ')
     : 'Nothing saved yet';
-  document.body.classList.toggle('is-empty', !videos.length && !vocab.length);
+  document.body.classList.toggle('is-empty', !videos.length && !vocab.length && !speechLines.length);
   el.exportMd.disabled = el.backup.disabled = !videos.length;
 
   el.empty.hidden = shown.length > 0 || wordsView;
@@ -519,8 +539,9 @@ async function saveVocab(next) {
   await store.setRaw({ vocab: { items: next } });
 }
 
+// editedAt tells sync which copy of a word is newer.
 function updateWord(id, change) {
-  saveVocab(vocab.map((w) => (w.id === id ? { ...w, ...change } : w)));
+  saveVocab(vocab.map((w) => (w.id === id ? { ...w, ...change, editedAt: Date.now() } : w)));
   toast('Saved');
 }
 
@@ -528,7 +549,91 @@ async function deleteWord(word) {
   const before = vocab;
   await saveVocab(vocab.filter((w) => w.id !== word.id));
   render();
-  toast(`Deleted “${word.word}”`, { action: 'Undo', onAction: () => saveVocab(before).then(render) });
+  // Put back with a fresh edit time, so it also wins over the deletion on your other computers.
+  const undo = () => saveVocab(before.map((w) => (w.id === word.id ? { ...w, editedAt: Date.now() } : w))).then(render);
+  toast(`Deleted “${word.word}”`, { action: 'Undo', onAction: undo });
+}
+
+// ---------------------------------------------------------------------------
+// Speaking: lines practised with the speaking check (popup), with their best score
+// ---------------------------------------------------------------------------
+const scoreLevel = (score) => (score == null ? 'none' : score >= 85 ? 'high' : score >= 60 ? 'mid' : 'low');
+
+function renderLines() {
+  const query = el.search.value.trim();
+  const pattern = query ? new RegExp(escapeRegExp(query), 'i') : null;
+  const list = speechLines
+    .filter((x) => !pattern || pattern.test(`${x.text} ${x.title}`))
+    .sort((a, b) => (b.saved - a.saved) || (b.practicedAt || 0) - (a.practicedAt || 0));
+  if (!list.length) {
+    const empty = document.createElement('p');
+    empty.className = 'words-empty';
+    empty.textContent = speechLines.length
+      ? 'No lines match.'
+      : 'No lines yet. In a transcript, press 🎤 on a line, turn on Check me, and say it in your turn.';
+    el.words.replaceChildren(empty);
+    return;
+  }
+  const intro = document.createElement('p');
+  intro.className = 'lines-intro';
+  const inReview = speechLines.filter((x) => x.saved).length;
+  intro.textContent = `${plural(speechLines.length, 'line')} practised · ${inReview} in spaced review. Lines under 70 % go into review by themselves.`;
+  el.words.replaceChildren(intro, ...list.map((line) => {
+    const card = document.createElement('article');
+    card.className = 'line-card';
+    const score = document.createElement('b');
+    score.className = 'line-score';
+    score.dataset.level = scoreLevel(line.best);
+    score.textContent = line.best != null ? `${line.best}%` : `${line.tries}×`;
+    score.title = line.best != null ? `Best of ${plural(line.tries, 'try')}` : `${plural(line.tries, 'try')}, no word score (this browser has no speech service)`;
+    const body = document.createElement('div');
+    const text = document.createElement('p');
+    text.className = 'line-text';
+    highlight(text, line.text, pattern && new RegExp(escapeRegExp(query), 'gi'));
+    const meta = document.createElement('p');
+    meta.className = 'line-meta';
+    const link = document.createElement('a');
+    link.href = watchUrl(line.videoId, line.t);
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = `${formatTime(line.t)} · ${line.title || 'video'}`;
+    const when = document.createElement('span');
+    when.textContent = `${plural(line.tries, 'try')} · ${relativeTime(line.practicedAt)}`;
+    meta.append(link, when);
+    body.append(text, meta);
+
+    const tools = document.createElement('div');
+    tools.className = 'line-tools';
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'review-pill';
+    pill.setAttribute('aria-pressed', String(!!line.saved));
+    pill.append(icon('clock'), line.saved ? 'In review' : 'Review');
+    pill.title = line.saved ? 'Comes back in spaced review — click to take it out' : 'Bring it back in spaced review';
+    pill.addEventListener('click', () => updateLine(line.id, line.saved
+      ? { saved: false, dismissed: true }
+      : { saved: true, savedAt: Date.now(), dismissed: false }));
+    const remove = button(`Forget the line at ${formatTime(line.t)}`, 'x');
+    remove.addEventListener('click', () => deleteLine(line));
+    tools.append(pill, remove);
+    card.append(score, body, tools);
+    return card;
+  }));
+}
+
+async function saveLines(next) {
+  speechLines = next;
+  await store.setRaw({ speech: { items: next } });
+}
+async function updateLine(id, change) {
+  await saveLines(speechLines.map((x) => (x.id === id ? { ...x, ...change } : x)));
+  render();
+}
+async function deleteLine(line) {
+  const before = speechLines;
+  await saveLines(speechLines.filter((x) => x.id !== line.id));
+  render();
+  toast('Line forgotten', { action: 'Undo', onAction: () => saveLines(before).then(render) });
 }
 
 // ---------------------------------------------------------------------------
@@ -708,20 +813,98 @@ async function restore(file) {
 }
 
 // ---------------------------------------------------------------------------
+// Anki: notes, clips and words as flashcards (scripts/anki.js builds the file)
+// ---------------------------------------------------------------------------
+const ANKI_PREFS = 'oneclickyt-anki';
+function ankiPrefs() {
+  const defaults = { deck: 'OneClickYT', words: true, notes: true, clips: true, bookmarks: false, thumbs: false };
+  try { return { ...defaults, ...JSON.parse(localStorage.getItem(ANKI_PREFS) || '{}') }; } catch { return defaults; }
+}
+function saveAnkiPrefs() {
+  const prefs = { deck: el.ankiDeck.value.trim() || 'OneClickYT', thumbs: el.ankiThumbs.checked };
+  el.ankiParts.forEach((input) => { prefs[input.dataset.anki] = input.checked; });
+  try { localStorage.setItem(ANKI_PREFS, JSON.stringify(prefs)); } catch { /* storage blocked */ }
+}
+
+// Everything, or only what the search and filter show.
+function ankiSource() {
+  const narrowed = !!el.search.value.trim() || filter !== 'all';
+  el.ankiScopeRow.hidden = !narrowed;
+  if (!narrowed || !el.ankiScope.checked) return { videos, words: vocab, scoped: false };
+  const query = el.search.value.trim();
+  const pattern = query ? new RegExp(escapeRegExp(query), 'i') : null;
+  const words = filter === 'words' || !filter || filter === 'all'
+    ? vocab.filter((w) => !pattern || pattern.test(`${w.word} ${w.meaning} ${w.sentence} ${w.title}`))
+    : [];
+  const shown = filter === 'words' ? [] : visibleVideos().map(({ video, items }) => ({ ...video, items }));
+  return { videos: shown, words, scoped: true };
+}
+
+function renderAnki() {
+  const source = ankiSource();
+  const counts = OneClickAnki.count(source);
+  const include = {};
+  el.ankiParts.forEach((input) => {
+    const n = counts[input.dataset.anki] || 0;
+    $(`#anki-count-${input.dataset.anki}`).textContent = String(n);
+    input.disabled = !n;
+    include[input.dataset.anki] = input.checked && !!n;
+  });
+  if (source.scoped) {
+    const query = el.search.value.trim();
+    el.ankiScopeText.textContent = query ? `Only what matches “${query.slice(0, 30)}”` : `Only the ${filter} shown`;
+  }
+  const deck = OneClickAnki.deckName(el.ankiDeck.value);
+  const subdecks = [include.words && 'Words', (include.notes || include.bookmarks) && 'Notes', include.clips && 'Clips'].filter(Boolean);
+  el.ankiDeckPreview.textContent = subdecks.length ? subdecks.map((name) => `${deck}::${name}`).join(', ') : deck;
+  const { cards, rows } = OneClickAnki.build({ ...source, include, deck, thumbs: el.ankiThumbs.checked });
+  el.ankiDownload.disabled = !cards;
+  el.ankiDownloadText.textContent = cards ? `Download ${plural(cards, 'card')}` : 'Nothing to export';
+  // A look at the first card, rendered from the same HTML Anki will show.
+  const first = rows.find((row) => row[1].endsWith('::Words')) || rows[0];
+  if (!first) {
+    el.ankiPreview.replaceChildren();
+    return;
+  }
+  const face = (html, side) => {
+    const div = document.createElement('div');
+    div.className = `anki-face ${side}`;
+    const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+    div.append(...[...doc.body.childNodes].map((node) => document.importNode(node, true)));
+    return div;
+  };
+  el.ankiPreview.replaceChildren(face(first[2], 'front'), face(first[3], 'back'));
+}
+
+function openAnki() {
+  const prefs = ankiPrefs();
+  el.ankiDeck.value = prefs.deck;
+  el.ankiParts.forEach((input) => { input.checked = !!prefs[input.dataset.anki]; });
+  el.ankiThumbs.checked = !!prefs.thumbs;
+  el.ankiScope.checked = true;
+  renderAnki();
+  el.anki.showModal();
+}
+
+function downloadAnki() {
+  const source = ankiSource();
+  const include = Object.fromEntries(el.ankiParts.map((input) => [input.dataset.anki, input.checked && !input.disabled]));
+  const deck = OneClickAnki.deckName(el.ankiDeck.value);
+  const { text, cards } = OneClickAnki.build({ ...source, include, deck, thumbs: el.ankiThumbs.checked });
+  if (!cards) return;
+  saveAnkiPrefs();
+  download(text, `OneClickYT for Anki — ${today()}.txt`, 'text/plain;charset=utf-8');
+  el.anki.close();
+  toast(`${plural(cards, 'card')} saved — in Anki, choose File → Import`);
+}
+
+// ---------------------------------------------------------------------------
 // Spaced review: one note at a time; Again / Got it / Done with it
 // ---------------------------------------------------------------------------
 const reviewSession = { items: [], index: 0, done: 0, state: {}, log: null, cloze: null };
 
-// Quiz me: blank out one key word (the longest uncommon one) in notes of four words or more.
-const CLOZE_STOP = new Set(('about after again also because before being could every first great other really should ' +
-  'something their there these thing things think those through where which while would your').split(' '));
-function clozeWord(note) {
-  if (note.bookmark) return null;
-  const words = note.text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu) || [];
-  if (words.length < 4) return null;
-  const candidates = words.filter((w) => (w.length >= 5 || /\d/.test(w)) && !CLOZE_STOP.has(w.toLowerCase()));
-  return candidates.sort((a, b) => b.length - a.length)[0] || null;
-}
+// Quiz me: blank out one key word (the longest uncommon one); see OneClickReview.clozeWord.
+const clozeWord = (note) => OneClickReview.clozeWord(note);
 
 function renderReviewText(note, reveal) {
   const word = el.clozeToggle.checked ? clozeWord(note) : null;
@@ -777,7 +960,11 @@ function showReviewCard() {
     showWordCard(item);
     return;
   }
-  el.reviewText.classList.remove('word');
+  if (item.kind === 'line') {
+    showLineCard(item);
+    return;
+  }
+  el.reviewText.classList.remove('word', 'line');
   reviewSession.answer?.remove();
   const { videoId, video: record, note } = item;
   el.reviewVideo.href = watchUrl(videoId);
@@ -792,6 +979,31 @@ function showReviewCard() {
   el.grades.find((b) => b.dataset.grade === 'good')?.focus();
 }
 
+// A line to say again: read it out loud, then open the moment to hear the speaker.
+function showLineCard(item) {
+  const { line } = item;
+  el.reviewVideo.href = watchUrl(line.videoId);
+  el.reviewThumb.src = `https://i.ytimg.com/vi/${line.videoId}/mqdefault.jpg`;
+  el.reviewVideoTitle.textContent = line.title || 'Practised line';
+  el.reviewVideoChannel.textContent = line.best != null ? `Say it out loud · your best so far ${line.best}%` : 'Say it out loud';
+  el.reviewTime.href = watchUrl(line.videoId, line.t);
+  el.reviewTime.replaceChildren(icon('mic'), `Hear it · ${formatTime(line.t)}`);
+  el.reviewText.classList.remove('word');
+  el.reviewText.classList.add('line');
+  el.reviewText.textContent = line.text;
+  reviewSession.answer?.remove();
+  const hint = document.createElement('p');
+  hint.className = 'review-hint';
+  hint.textContent = 'Read it aloud at the speaker’s pace. Not sure? Open the moment and shadow it again with Check me.';
+  el.reviewText.after(hint);
+  reviewSession.answer = hint;
+  reviewSession.cloze = null;
+  el.reviewReveal.hidden = true;
+  const days = OneClickReview.nextInterval(reviewSession.state[item.key]);
+  el.reviewNext.textContent = `in ${plural(days, 'day')}`;
+  el.grades.find((b) => b.dataset.grade === 'good')?.focus();
+}
+
 // A saved word: the word first; Space shows its meaning, sentence and translation.
 function showWordCard(item, reveal = false) {
   const { word } = item;
@@ -801,6 +1013,7 @@ function showWordCard(item, reveal = false) {
   el.reviewVideoChannel.textContent = 'Word from the transcript';
   el.reviewTime.href = watchUrl(word.videoId, word.t);
   el.reviewTime.replaceChildren(icon('word'), formatTime(word.t));
+  el.reviewText.classList.remove('line');
   el.reviewText.classList.add('word');
   el.reviewText.textContent = word.word;
   reviewSession.answer?.remove();
@@ -834,6 +1047,9 @@ function showWordCard(item, reveal = false) {
 async function gradeReview(gradeName) {
   const item = reviewSession.items[reviewSession.index];
   if (!item) return;
+  // Start from the stored schedule: sync may have brought in gradings from another computer.
+  const { reviewState: stored = {} } = await store.getAll();
+  reviewSession.state = { ...reviewSession.state, ...stored };
   reviewSession.state[item.key] = OneClickReview.grade(reviewSession.state[item.key], gradeName);
   const day = today();
   const log = reviewSession.log?.day === day ? reviewSession.log : { day, count: 0 };
@@ -849,11 +1065,11 @@ async function gradeReview(gradeName) {
 // Sync across computers (chrome.storage.sync, done by the service worker)
 // ---------------------------------------------------------------------------
 const SYNC_LABELS = {
-  off: ['Sync off', 'Sync notes across computers signed in to this Chrome profile'],
-  pending: ['Syncing…', 'Merging notes with your other computers'],
+  off: ['Sync off', 'Sync notes and saved words across computers signed in to this Chrome profile'],
+  pending: ['Syncing…', 'Merging notes and words with your other computers'],
   ok: ['Synced', ''],
   partial: ['Synced · some too big', ''],
-  full: ['Sync storage full', 'Chrome gives extensions about 100 KB of sync storage. Older notes stay on this computer.'],
+  full: ['Sync storage full', 'Chrome gives extensions about 100 KB of sync storage. Older notes and words stay on this computer.'],
   error: ['Sync paused', 'Chrome sync didn’t accept the last change. It will try again with your next edit.']
 };
 
@@ -866,11 +1082,13 @@ async function renderSync() {
   el.syncLabel.textContent = label;
   let title = defaultTitle;
   if (on && (state === 'ok' || state === 'partial')) {
-    title = `${plural(status.synced || 0, 'video')} synced${status.at ? ` · ${relativeTime(status.at)}` : ''}`;
+    title = `${plural(status.synced || 0, 'video')} and ${plural(status.words || 0, 'word')} synced${status.at ? ` · ${relativeTime(status.at)}` : ''}`;
     if (status.tooBig?.length) {
       title += `\nToo many notes to sync (Chrome allows 8 KB per video): ${status.tooBig.slice(0, 5).join(', ')}`;
     }
-    title += '\nClick to stop syncing. Notes stay on this computer.';
+    if (status.reviews) title += `\nReview progress for ${plural(status.reviews, 'card')}`;
+    if (status.wordsLocal) title += `\n${plural(status.wordsLocal, 'older word')} stay on this computer (sync storage is small)`;
+    title += '\nClick to stop syncing. Notes and words stay on this computer.';
   }
   el.sync.title = title;
   el.sync.setAttribute('aria-label', `${label}. ${title}`);
@@ -880,8 +1098,8 @@ async function toggleSync() {
   const { on } = await store.getSync();
   await store.setSync(!on);
   toast(on
-    ? 'Sync off — your notes stay on this computer'
-    : 'Notes now sync to your other computers signed in to Chrome');
+    ? 'Sync off — your notes and words stay on this computer'
+    : 'Notes and saved words now sync to your other computers signed in to Chrome');
 }
 
 // ---------------------------------------------------------------------------
@@ -928,7 +1146,7 @@ async function toggleSync() {
   el.clozeToggle.addEventListener('change', () => {
     try { localStorage.setItem('oneclickyt-cloze', el.clozeToggle.checked ? 'on' : 'off'); } catch { /* storage blocked */ }
     const item = reviewSession.items[reviewSession.index];
-    if (item) renderReviewText(item.note, false);
+    if (item?.note) renderReviewText(item.note, false);
   });
   el.review.addEventListener('keydown', (event) => {
     if (event.key === ' ' && reviewSession.cloze && !(event.target instanceof HTMLInputElement)) {
@@ -946,6 +1164,15 @@ async function toggleSync() {
   store.onSyncChange(renderSync);
   renderSync();
   el.exportMd.addEventListener('click', exportMarkdown);
+  el.ankiOpen.addEventListener('click', openAnki);
+  el.ankiClose.addEventListener('click', () => el.anki.close());
+  el.ankiDownload.addEventListener('click', downloadAnki);
+  el.anki.addEventListener('input', (event) => {
+    if (event.target === el.ankiDeck || event.target.matches('[data-anki], #anki-scope, #anki-thumbs')) renderAnki();
+  });
+  el.ankiDeck.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') downloadAnki();
+  });
   el.backup.addEventListener('click', backup);
   el.restore.addEventListener('click', () => el.restoreFile.click());
   el.restoreFile.addEventListener('change', async () => {
