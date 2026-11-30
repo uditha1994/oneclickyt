@@ -602,6 +602,21 @@ async function command(action, data, failMessage) {
   }
 }
 
+// Scroll cues: each scrolling list says whether there's more above or below, and CSS fades that edge.
+function watchScroll(list) {
+  const update = () => {
+    const more = list.scrollHeight - list.clientHeight > 2;
+    const up = more && list.scrollTop > 2;
+    const down = more && list.scrollTop + list.clientHeight < list.scrollHeight - 2;
+    const value = up && down ? 'both' : up ? 'up' : down ? 'down' : 'none';
+    if (list.dataset.scroll !== value) list.dataset.scroll = value;
+  };
+  list.addEventListener('scroll', update, { passive: true });
+  new ResizeObserver(update).observe(list);
+  new MutationObserver(() => requestAnimationFrame(update)).observe(list, { childList: true });
+  update();
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
@@ -851,7 +866,7 @@ function renderChapterProgress(time) {
     setText(el.author, current ? current.title : video.author || 'YouTube');
     el.author.title = current ? `Chapter ${index + 1} of ${chapters.list.length}` : '';
     setText(el.chaptersCount, `${index + 1}/${chapters.list.length}`);
-    if (!el.views.chapters.hidden) scrollCurrentChapter();
+    if (!el.views.chapters.hidden) scrollCurrentChapter('smooth');
   }
   const row = chapters.rows[index];
   if (row) {
@@ -864,8 +879,13 @@ function renderChapterProgress(time) {
   });
 }
 
-function scrollCurrentChapter() {
-  chapters.rows[chapters.index]?.scrollIntoView({ block: 'nearest' });
+// Keep the current chapter in the middle of the list (only the list scrolls, not the popup).
+function scrollCurrentChapter(behavior = 'auto') {
+  const row = chapters.rows[chapters.index];
+  const list = el.chapterList;
+  if (!row || list.clientHeight === 0) return;
+  const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  list.scrollTo({ top: list.scrollTop + offset - (list.clientHeight - row.offsetHeight) / 2, behavior });
 }
 
 function jumpChapter(direction) {
@@ -3598,6 +3618,7 @@ async function poll() {
     api.setSetting('sponsorBlock', false);
   }
   appSettings = settings;
+  [el.chapterList, el.noteList, el.transcriptList, el.transcriptRead, el.blockGroups].forEach(watchScroll);
   bindTabs();
   bindControls(settings);
   refreshReviewCount();
