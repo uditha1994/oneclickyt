@@ -959,3 +959,7 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 .line.shadowing { box-shadow: inset 3px 0 0 #22c55e; }
 .line.shadowing .line-shadow { color: #22c55e; }
 #export-pack { justify-content: center; }
+
+/* What was tried, when a transcript can't be loaded (to report it). */
+.transcript-detail { max-width: 260px; font: 10.5px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
+.transcript-detail button { margin-left: 4px; font: 600 10.5px system-ui, sans-serif; color: var(--accent); }
