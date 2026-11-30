@@ -148,9 +148,17 @@
     return 0;
   }
 
+  // Are captions showing? The CC button is the source of truth (getOption can report a
+  // track even while captions are off).
+  const captionsOn = (p) => {
+    if (typeof p.isSubtitlesOn === 'function') return !!p.isSubtitlesOn();
+    return document.querySelector('.ytp-subtitles-button')?.getAttribute('aria-pressed') === 'true';
+  };
+
   async function signedCaptionUrl(p, videoId, track) {
     if (captionUrls.has(videoId)) return captionUrls.get(videoId);
-    const before = p.getOption?.('captions', 'track') || {};
+    const wasOn = captionsOn(p);
+    const before = wasOn ? p.getOption?.('captions', 'track') || {} : {};
     const root = document.documentElement;
     root.setAttribute('data-ocyt-cc-quiet', '');
     try {
@@ -158,8 +166,14 @@
       p.setOption?.('captions', 'track', { languageCode: track.lang });
       for (let waited = 0; waited < 5000 && !captionUrls.has(videoId); waited += 100) await sleep(100);
     } finally {
-      // Put captions back exactly as they were.
-      p.setOption?.('captions', 'track', before.languageCode ? before : {});
+      // Put captions back as they were: off stays off.
+      if (wasOn && before.languageCode) {
+        p.setOption?.('captions', 'track', before);
+      } else {
+        p.setOption?.('captions', 'track', {});
+        if (captionsOn(p)) p.toggleSubtitles?.();
+        if (captionsOn(p)) p.unloadModule?.('captions');
+      }
       setTimeout(() => root.removeAttribute('data-ocyt-cc-quiet'), 400);
     }
     return captionUrls.get(videoId) || null;
@@ -174,7 +188,9 @@
     if (tlang) url.searchParams.set('tlang', tlang);
     else url.searchParams.delete('tlang');
     url.searchParams.set('fmt', 'json3');
-    const response = await fetch(url, { credentials: 'include' });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const response = await fetch(url, { credentials: 'include', signal: controller.signal }).finally(() => clearTimeout(timer));
     const text = response.ok ? await response.text() : '';
     if (!text) return null;
     const lines = [];
@@ -283,6 +299,15 @@
 
     getTranscript(videoId, wanted) {
       return getTranscript(videoId, wanted);
+    },
+
+    // The video's caption tracks, the default one and the translation languages, without
+    // touching the captions (used with YouTube's transcript panel).
+    getCaptionInfo(videoId) {
+      const p = player();
+      const tracks = captionTracks(p, videoId);
+      if (!tracks) return null;
+      return { tracks, track: tracks.length ? preferredTrack(p, tracks, null) : -1, translations: translationLanguages(p) };
     },
 
     // A second language for the same video: another caption track, or a machine translation.

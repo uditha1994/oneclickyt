@@ -1745,20 +1745,51 @@ if (!globalThis.__oneClickYTContent2) {
     if (!id) return { ok: false, reason: 'none' };
     const key = `${id}|${lang || ''}|${kind || ''}`;
     if (transcriptCache.has(key)) return transcriptCache.get(key);
-    let result = (await callPlayerWithin(20000, 'getTranscript', id, lang ? { lang, kind: kind || '' } : null))
-      || { ok: false, reason: 'error' };
-    // The caption route didn't work (an ad, a blocked or empty request): read YouTube's panel instead.
-    if (!result.ok && result.reason !== 'none' && result.reason !== 'loading' && !lang) {
-      const lines = await transcriptFromPanel().catch(() => []);
-      if (lines.length) {
-        result = {
+    const steps = []; // what was tried, shown in the popup if everything fails
+
+    // The tracks and translations, without touching the captions.
+    const info = await callPlayerWithin(3000, 'getCaptionInfo', id);
+    if (!info) steps.push('player: no caption info');
+    else if (!info.tracks.length) return { ok: false, reason: 'none' };
+    const defaultTrack = info?.tracks?.[info.track];
+    const wantsDefault = !lang || !defaultTrack || (defaultTrack.lang === lang && defaultTrack.kind === (kind || ''));
+
+    const fromPanel = async () => {
+      try {
+        const lines = await transcriptFromPanel();
+        steps.push(lines.length ? `panel: ${lines.length} lines` : 'panel: nothing to read');
+        if (!lines.length) return null;
+        return {
           ok: true, videoId: id, source: 'panel', lines,
-          tracks: [{ lang: '', kind: '', name: 'YouTube transcript' }], track: 0, translations: []
+          tracks: info?.tracks?.length ? info.tracks : [{ lang: '', kind: '', name: 'YouTube transcript' }],
+          track: info?.tracks?.length ? Math.max(0, info.track) : 0,
+          translations: info?.translations || []
         };
+      } catch (error) {
+        steps.push(`panel: ${error?.message || 'failed'}`);
+        return null;
       }
+    };
+    const fromCaptions = async () => {
+      const response = await callPlayerWithin(20000, 'getTranscript', id, lang ? { lang, kind: kind || '' } : null);
+      steps.push(`captions: ${response ? (response.ok ? `${response.lines.length} lines` : response.reason) : 'no answer from the page'}`);
+      return response;
+    };
+
+    // The video's own language: YouTube's transcript panel first (YouTube's own request,
+    // which keeps working when caption requests come back empty), captions second.
+    // Another language: captions first, then the panel (in the video's language) rather than nothing.
+    let result = wantsDefault ? await fromPanel() : null;
+    let captions = null;
+    if (!result) {
+      captions = await fromCaptions();
+      if (captions?.ok) result = captions;
     }
+    if (!result && !wantsDefault) result = await fromPanel();
+    if (!result) result = { ...(captions?.reason ? captions : { ok: false, reason: 'error' }), detail: steps.join(' · ') };
+
     if (result.ok) {
-      const track = result.tracks[result.track];
+      const track = result.tracks[result.track] || {};
       transcriptCache.set(key, result);
       transcriptCache.set(`${id}|${track.lang}|${track.kind}`, result);
       while (transcriptCache.size > 12) transcriptCache.delete(transcriptCache.keys().next().value);
