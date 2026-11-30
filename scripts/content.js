@@ -1895,6 +1895,15 @@ if (!globalThis.__oneClickYTContent) {
     setFilters: (request) => setFilters(request),
     getChapters,
     getTranscript: ({ lang, kind }) => getTranscript({ lang, kind }),
+    getSecondTrack: async ({ lang, kind, translateFrom }) => {
+      const id = currentVideoId();
+      if (!id) return { ok: false, reason: 'none' };
+      const key = `second|${id}|${lang}|${kind || ''}|${translateFrom ? `${translateFrom.lang}.${translateFrom.kind}` : ''}`;
+      if (transcriptCache.has(key)) return transcriptCache.get(key);
+      const result = (await callPlayerWithin(12000, 'getSecondTrack', id, { lang, kind, translateFrom })) || { ok: false, reason: 'error' };
+      if (result.ok) transcriptCache.set(key, result);
+      return result;
+    },
     command: ({ name }) => runCommand(name),
     setPeek: ({ value }) => setPeek(value),
     playClips: (request) => playClips(request),

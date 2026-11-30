@@ -80,6 +80,7 @@
   <dialog class="review" id="review" aria-labelledby="review-title">
     <header class="review-head">
       <h2 id="review-title">Review</h2>
+      <label class="toggle cloze-toggle" title="Hide one key word in each note until you reveal it"><input type="checkbox" id="cloze-toggle" checked> Quiz me</label>
       <span class="review-progress" id="review-progress"></span>
       <button type="button" class="icon-btn" id="review-close" aria-label="Close review"><svg><use href="#i-x"/></svg></button>
     </header>
@@ -91,6 +92,7 @@
       </a>
       <a class="time" id="review-time" target="_blank" rel="noopener"></a>
       <p class="review-text" id="review-text"></p>
+      <button type="button" class="btn ghost reveal-btn" id="review-reveal" hidden>Show the word <kbd>Space</kbd></button>
     </article>
     <div class="review-actions" id="review-actions">
       <button type="button" class="btn ghost" data-grade="again" title="See it again tomorrow (1)">Again <kbd>1</kbd><small>tomorrow</small></button>

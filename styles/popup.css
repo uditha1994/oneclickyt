@@ -348,6 +348,7 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 .chapter {
   --p: 0%;
   position: relative;
+  flex-shrink: 0; /* rows keep their height; the list scrolls instead of squeezing them */
   display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 6px;
   padding: 5px 4px; border-radius: 8px; overflow: hidden;
 }
@@ -496,6 +497,7 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 }
 .note-list:empty { display: none; }
 .note {
+  flex-shrink: 0;
   display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: 8px;
   padding: 6px 4px; border-radius: 8px;
 }
@@ -914,3 +916,28 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 
 /* Three view buttons plus the language menu must fit one row. */
 #transcript-lang { max-width: 104px; }
+
+/* ---------- Dual-language transcript ---------- */
+.dual-select { width: 76px; flex-shrink: 0; height: 32px; border-radius: 9px; }
+.dual-select:disabled { opacity: .45; }
+.line-alt { grid-column: 2; margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--muted); font-style: italic; }
+.transcript-read p.read-alt {
+  margin-top: -6px; padding-left: 40px; font: italic 13px/1.6 system-ui, sans-serif; color: var(--muted);
+  border-left: 2px solid var(--line); margin-left: 40px; padding-left: 10px;
+}
+
+/* ---------- Auto chapters ---------- */
+.chapters-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.chapters-empty small { font-size: 11px; color: var(--faint); max-width: 240px; }
+.auto-chapters-foot { font-size: 11px; color: var(--faint); text-align: center; }
+
+/* ---------- Scroll cues: soft fades where a list has more to scroll ---------- */
+[data-scroll] { --fade-top: 0px; --fade-bottom: 0px; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
+[data-scroll="down"] { --fade-bottom: 28px; }
+[data-scroll="up"] { --fade-top: 28px; }
+[data-scroll="both"] { --fade-top: 28px; --fade-bottom: 28px; }
+[data-scroll]:not([data-scroll="none"]) {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+}
+.chapter-list { padding-bottom: 6px; }

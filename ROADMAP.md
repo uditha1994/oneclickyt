@@ -42,6 +42,8 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 | Obsidian / Notion page export | YT SideNotes, Glasp | **v1.10** |
 | Reading view, spaced review | Readwise, LingQ, Anki | **v1.11** |
 | Command palette | Raycast-style launchers | **v1.11** |
+| Dual subtitles for learners | Language Reactor | **v1.12** |
+| Auto chapters | YouTube (some videos only) | **v1.12** |
 | AI summary of a video | many "Summary" extensions | Later (needs an API key / backend) |
 
 ## v1.3 — built now (Pro Tools)
@@ -141,10 +143,21 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 3. **Command palette** (`Ctrl`/`⌘`+`K`): ~60 commands — playback, speed, quality, loop and clips, capture, chapters by
    name, transcript, notes, smart features, tabs, theme — filtered as you type and run with Enter.
 
+## v1.12 — built now (Learn in any language)
+1. **Dual-language transcript**: a second language under each line and after each reading-mode paragraph — another
+   caption track, or YouTube's machine translation (`tlang`) of the main one into 150+ languages. The two tracks are
+   lined up by time; copy and export keep both.
+2. **Quiz me (cloze) cards** in review: the longest uncommon word of a note is hidden (same width, no letters, so
+   screen readers can't read it early) until `Space`; bookmarks and short notes stay whole.
+3. **Auto chapters** for videos without any: cuts near even intervals at the longest pause after a finished
+   sentence, titled with each part's most particular words (TF-IDF, with a fallback to its opening words). On a real
+   18-minute lecture, each of the 4 cuts landed within about a minute of one of the video's real chapter starts.
+
 ## Next
-- **Dual-language transcript**: two caption tracks side by side in reading mode, for language learners.
-- **Cloze review cards**: hide a key word in a note during review, then reveal it.
-- **Auto chapters** for videos without them, from pauses and topic changes in the transcript.
+- **Vocabulary builder**: click a word in the dual-language transcript to save it with its translation and sentence,
+  then learn it in spaced review.
+- **Shadowing practice**: replay one caption line a few times at a slower speed, for speaking practice.
+- **Study packs**: share a video's notes and clips with a friend as one file they can import.
 
 ## Later
 - **AI summary and questions** from the transcript (needs an API key or a local model).
