@@ -132,7 +132,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.13.1'
+    version: '1.13.2'
   };
 }
 

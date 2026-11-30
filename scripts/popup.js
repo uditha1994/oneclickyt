@@ -79,6 +79,7 @@ const el = {
   transcriptSkeleton: $('#transcript-skeleton'),
   transcriptStateText: $('#transcript-state-text'),
   transcriptRetry: $('#transcript-retry'),
+  transcriptDetail: $('#transcript-detail'),
   transcriptNow: $('#transcript-now'),
   transcriptStamps: $('#transcript-stamps'),
   transcriptCopy: $('#transcript-copy'),
@@ -548,7 +549,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.13.1'
+    version: '1.13.2'
   };
 }
 
@@ -1073,6 +1074,7 @@ async function loadTranscript(wanted = savedTrack()) {
     transcript.lines = [];
     transcript.status = 'error';
     transcript.reason = response?.reason || 'error';
+    transcript.detail = response?.detail || response?.error || (response ? '' : 'no answer from the tab');
     el.transcriptList.replaceChildren();
   }
   renderLangSelect();
@@ -1101,6 +1103,16 @@ function renderTranscriptState() {
   setText(el.transcriptStateText, status === 'error' ? TRANSCRIPT_MESSAGES[reason] || TRANSCRIPT_MESSAGES.error
     : waiting || 'Loading the transcript…');
   el.transcriptRetry.hidden = !(status === 'error' && reason !== 'none');
+  // Show what was tried, so a failure can be reported precisely.
+  const detail = status === 'error' && reason !== 'none' ? transcript.detail : '';
+  el.transcriptDetail.hidden = !detail;
+  if (detail) {
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = 'Copy details';
+    copy.addEventListener('click', () => copyText(`OneClickYT v${api.version} · ${video.id} · ${reason} · ${detail}`, 'Details copied'));
+    el.transcriptDetail.replaceChildren(`Details: ${detail}`, copy);
+  }
   el.transcriptSearch.disabled = !ready;
   el.transcriptCopy.disabled = !ready;
   el.transcriptDownload.disabled = !ready;

@@ -193,8 +193,11 @@ offers a **Reload this tab** button.
 
 ### The transcript won't load
 - While an ad plays, the popup waits and loads the transcript as soon as the ad ends.
-- If YouTube doesn't share its captions, OneClickYT reads YouTube's own transcript panel instead.
+- OneClickYT reads YouTube's own transcript panel (out of sight, then closes it), which keeps working when YouTube's
+  caption requests come back empty. Other languages and the second language use the captions when YouTube allows it.
 - Videos without any captions have no transcript; the popup says so.
+- If it still can't load, the popup shows what it tried and a **Copy details** button — please include that text in a
+  bug report.
 
 ### Why isn't quality changing?
 Only resolutions the current video offers can be picked; the rest are greyed out.
