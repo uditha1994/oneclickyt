@@ -46,7 +46,9 @@ globalThis.OneClickAnki ??= (() => {
       + (video.author ? `<br><small>${esc(video.author)}</small>` : '');
   };
 
-  function noteRow(video, note, deck) {
+  const thumb = (id) => `<br><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" style="max-width:320px;width:100%;border-radius:8px">`;
+
+  function noteRow(video, note, deck, thumbs) {
     const kind = note.end ? 'clip' : note.bookmark ? 'bookmark' : 'note';
     const word = OneClickReview.clozeWord(note);
     const where = `<small>${esc(video.title || 'YouTube video')} · ${note.end ? 'clip' : 'note'} at ${formatTime(note.t)}</small>`;
@@ -54,12 +56,13 @@ globalThis.OneClickAnki ??= (() => {
       ? `${markWord(note.text, word, () => '<b>[…]</b>')}<br><br>${where}`
       : `What did you ${note.bookmark ? 'mark' : 'note'} here?<br><br>${where}`;
     const back = `${word ? markWord(note.text, word, (w) => `<b>${w}</b>`) : esc(note.text)}<br><br>${source(video, note)}`
-      + (note.end ? `<br><a href="${clipUrl(video.id, note)}">Play the clip</a>` : '');
+      + (note.end ? `<br><a href="${clipUrl(video.id, note)}">Play the clip</a>` : '')
+      + (thumbs ? thumb(video.id) : '');
     const tags = ['oneclickyt', `oneclickyt::${kind}`, video.author && `channel::${tag(video.author)}`].filter(Boolean);
     return [`ocyt-${video.id}-${note.id}`, `${deck}::${kind === 'clip' ? 'Clips' : 'Notes'}`, front, back, tags.join(' ')];
   }
 
-  function wordRow(word, video, deck) {
+  function wordRow(word, video, deck, thumbs) {
     const sentence = word.sentence ? markWord(word.sentence, word.word, (w) => `<u>${w}</u>`) : '';
     const front = `<b style="font-size:1.5em">${esc(word.word)}</b>${sentence ? `<br><br>${sentence}` : ''}`;
     const parts = [
@@ -69,7 +72,8 @@ globalThis.OneClickAnki ??= (() => {
     ].filter(Boolean);
     const author = video?.author;
     const tags = ['oneclickyt', 'oneclickyt::word', word.lang && `lang::${tag(word.lang)}`, author && `channel::${tag(author)}`].filter(Boolean);
-    return [`ocyt-w-${word.id}`, `${deck}::Words`, front, parts.join('<br><br>'), tags.join(' ')];
+    const back = parts.join('<br><br>') + (thumbs && word.videoId ? thumb(word.videoId) : '');
+    return [`ocyt-w-${word.id}`, `${deck}::Words`, front, back, tags.join(' ')];
   }
 
   // What would be exported, without building the file.
@@ -84,20 +88,21 @@ globalThis.OneClickAnki ??= (() => {
   }
 
   // videos: [{ id, title, author, items }], words: saved vocabulary entries.
-  // include: { notes, clips, bookmarks, words } → booleans. Returns { text, cards, rows }.
-  function build({ videos = [], words = [], include = {}, deck = 'OneClickYT' }) {
+  // include: { notes, clips, bookmarks, words } → booleans; thumbs adds the video's thumbnail
+  // (a YouTube image URL, so it shows when studying online). Returns { text, cards, rows }.
+  function build({ videos = [], words = [], include = {}, deck = 'OneClickYT', thumbs = false }) {
     const base = deckName(deck);
     const rows = [];
     for (const video of videos) {
       for (const note of [...(video.items || [])].sort((a, b) => a.t - b.t)) {
         const kind = note.end ? 'clips' : note.bookmark ? 'bookmarks' : 'notes';
-        if (include[kind] && String(note.text || '').trim()) rows.push(noteRow(video, note, base));
+        if (include[kind] && String(note.text || '').trim()) rows.push(noteRow(video, note, base, thumbs));
       }
     }
     if (include.words) {
       const byId = new Map(videos.map((video) => [video.id, video]));
       for (const word of [...words].sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0))) {
-        if (String(word.word || '').trim()) rows.push(wordRow(word, byId.get(word.videoId), base));
+        if (String(word.word || '').trim()) rows.push(wordRow(word, byId.get(word.videoId), base, thumbs));
       }
     }
     const header = ['#separator:tab', '#html:true', '#guid column:1', '#deck column:2', '#tags column:5'];

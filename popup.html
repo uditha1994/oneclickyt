@@ -493,10 +493,12 @@
                 <header class="shadow-head">
                   <span class="shadow-phase" id="shadow-phase" aria-live="polite">Listen · 1/3</span>
                   <span class="shadow-dots" id="shadow-dots" aria-hidden="true"></span>
-                  <button type="button" class="shadow-check" id="shadow-check" aria-pressed="false" title="Speaking check: listens to you during your turn and compares it with the line"><svg><use href="#i-mic"/></svg><span>Check me</span></button>
+                  <button type="button" class="shadow-check shadow-save" id="shadow-save" aria-pressed="false" aria-label="Practise this line again in review" title="Bring this line back in spaced review to say it again"><svg><use href="#i-clock"/></svg><span>Review</span></button>
+                  <button type="button" class="shadow-check" id="shadow-check" aria-pressed="false" title="Speaking check: listens to you during your turn and compares it with the line"><svg><use href="#i-mic"/></svg><span>Check</span></button>
                   <button type="button" class="icon-btn small" id="shadow-stop" aria-label="Stop shadowing" title="Stop (Esc)"><svg><use href="#i-x"/></svg></button>
                 </header>
                 <p class="shadow-line" id="shadow-line"></p>
+                <small class="shadow-best" id="shadow-best" hidden></small>
                 <div class="shadow-meter" id="shadow-meter" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
                 <div class="shadow-result" id="shadow-result" hidden>
                   <b class="shadow-score" id="shadow-score"></b>

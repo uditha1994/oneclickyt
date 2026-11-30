@@ -182,10 +182,23 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
    lines your words up with the line's (longest common subsequence, one-letter slips allowed) for a score. In Brave
    (no speech service) it falls back to pace and playback and says so. The microphone is granted once on `mic.html`.
 
+## v1.15 — built now (Keep practising)
+1. **Review progress on every computer**: `reviewState` syncs in 4 `review:*` items as `[step, dueMinute, gradedMinute]`
+   (−1 = done with it); the most recent grading wins per card, ties resolve the same way everywhere, at most 12 KB with
+   the most recently graded first. Every grading now records `at`, and the library re-reads the schedule before saving
+   a grade. Two-computer simulation: join, later grading wins, retired cards, a grade travelling, idle with no writes,
+   overflow within budget.
+2. **Speaking history** (`speech` in local storage, 500 lines plus every saved one): tries, last and best score per
+   line. Under 70 % puts a line into spaced review unless you took it out; the card's 🕘 button toggles it. The library
+   gets a **Speaking** view (score, tries, last practised, review toggle, forget with Undo) and "say it out loud" review
+   cards with a link to hear the moment.
+3. **Anki thumbnails**: an option to add the video's thumbnail to the back of each card (a YouTube image URL — no
+   `.apkg` or media folder needed; shown when studying online).
+
 ## Next
-- **Review progress on every computer**: sync the spaced-review schedule too, not just the words.
-- **Speaking history**: keep each line's best score, and bring weak lines back in review.
-- **Anki media**: an optional frame image on each card (needs a `.apkg` or Anki's media folder).
+- **Speaking check in review**: say a line card's text into the microphone right in the library and score it there.
+- **Review heatmap**: a calendar of the days you reviewed and practised, with a streak.
+- **Anki frames**: the exact frame at each note's moment (needs capturing frames while the video plays, then an `.apkg`).
 
 ## Later
 - **AI summary and questions** from the transcript (needs an API key or a local model).

@@ -974,21 +974,28 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
   animation: shadow-in .22s var(--ease) both;
 }
 @keyframes shadow-in { from { opacity: 0; translate: 0 10px; } }
-.shadow-head { display: flex; align-items: center; gap: 8px; }
+.shadow-head { display: flex; align-items: center; gap: 6px; }
+.shadow-head .shadow-save { margin-left: auto; }
 .shadow-phase { font-size: 11.5px; font-weight: 750; letter-spacing: .02em; color: var(--muted); white-space: nowrap; }
 .shadow-card[data-phase="listen"] .shadow-phase { color: var(--text); }
 .shadow-card[data-phase="speak"] .shadow-phase { color: #22c55e; }
 .shadow-dots { display: inline-flex; gap: 3px; }
 .shadow-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .shadow-dots i.done { background: #22c55e; }
-.shadow-dots i.now { background: var(--text); }
+.shadow-dots i.cur { background: var(--text); }
 .shadow-check {
-  margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px;
   font-size: 11px; font-weight: 650; color: var(--muted); border: 1px solid var(--line); background: var(--surface-2);
   white-space: nowrap; flex-shrink: 0; transition: color .15s, border-color .15s, background .15s;
 }
 .shadow-check svg { font-size: 12px; }
 .shadow-check:hover { color: var(--text); border-color: var(--faint); }
+.shadow-check.shadow-save { width: 24px; padding: 0; justify-content: center; }
+.shadow-save span { display: none; }
+.shadow-check.shadow-save[aria-pressed="true"] { background: var(--accent); }
+.shadow-check + .shadow-check { margin-left: 0; }
+.shadow-best { margin-top: -4px; font-size: 11px; color: var(--muted); }
+.shadow-phase { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .shadow-check[aria-pressed="true"] { color: #fff; border-color: transparent; background: #16a34a; }
 .icon-btn.small { width: 24px; height: 24px; font-size: 12px; }
 .shadow-line { font: 14.5px/1.5 ui-serif, Georgia, serif; overflow-wrap: anywhere; max-height: 4.5em; overflow-y: auto; }
