@@ -23,7 +23,9 @@ const el = {
   themeBtn: $('#theme-btn'),
   empty: $('#empty'),
   emptyText: $('#empty-text'),
+  emptyTitle: $('#empty-title'),
   openYouTube: $('#open-youtube'),
+  reloadTab: $('#reload-tab'),
   now: $('.now'),
   playBtn: $('#play-btn'),
   title: $('#now-title'),
@@ -271,7 +273,16 @@ function createExtensionApi() {
       try {
         await send('ping');
       } catch {
-        // Tab was open before the extension loaded: inject the scripts now.
+        // No answer. If OneClickYT's page script is already there, this tab still runs the
+        // version from before an update: it needs a reload (the old scripts can't be replaced).
+        try {
+          const [probe] = await chrome.scripting.executeScript({
+            target: { tabId: tab.id }, world: 'MAIN',
+            func: () => !!(window.__oneClickYTBridge || window.__oneClickYTBridge2)
+          });
+          if (probe?.result) return 'stale';
+        } catch { /* fall through to injecting */ }
+        // Tab was open before the extension was installed: inject the scripts now.
         try {
           await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['scripts/page-bridge.js'], world: 'MAIN' });
           await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['scripts/schedule.js', 'scripts/content.js'] });
@@ -326,6 +337,7 @@ function createExtensionApi() {
       window.close();
     },
     isConnected: () => !!tab,
+    reloadTab: () => chrome.tabs.reload(tab.id),
     // Side panel: follow tab switches and navigations in this window.
     onTabChange(listener) {
       chrome.tabs.onActivated.addListener(listener);
@@ -341,6 +353,7 @@ function createExtensionApi() {
   };
 }
 
+let previewReloaded = false;
 function createPreviewApi() {
   const mode = new URLSearchParams(location.search).get('state');
   const store = {
@@ -506,7 +519,7 @@ function createPreviewApi() {
     }
   };
   return {
-    connect: async () => (mode === 'idle' ? 'not-youtube' : 'ok'),
+    connect: async () => (mode === 'idle' ? 'not-youtube' : mode === 'stale' && !previewReloaded ? 'stale' : 'ok'),
     send: async (action, data = {}) => actions[action](data),
     togglePip: async () => (state.pip = !state.pip),
     getSettings: async (defaults) => ({ ...defaults, ...store }),
@@ -521,6 +534,7 @@ function createPreviewApi() {
     openShortcuts: () => toast('Opens chrome://extensions/shortcuts'),
     openSidePanel: () => window.open('popup.html?panel', '_blank', 'width=380,height=900'),
     isConnected: () => mode !== 'idle',
+    reloadTab: async () => { previewReloaded = true; },
     onTabChange: () => {},
     getCommands: async () => [
       { name: '_execute_action', description: '', shortcut: '⌥⇧Y' },
@@ -534,7 +548,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.13.0'
+    version: '1.13.1'
   };
 }
 
@@ -633,10 +647,12 @@ function setAppState(state, label) {
   el.statusText.title = label;
 }
 
-function showIdle(message, { offerYouTube = true } = {}) {
-  setAppState('idle', 'No video');
+function showIdle(message, { offerYouTube = true, offerReload = false, title = 'No video in this tab' } = {}) {
+  setAppState('idle', offerReload ? 'Reload' : 'No video');
+  setText(el.emptyTitle, title);
   setText(el.emptyText, message);
   el.openYouTube.hidden = !offerYouTube;
+  el.reloadTab.hidden = !offerReload;
   el.empty.hidden = false;
 }
 
@@ -991,9 +1007,11 @@ const transcript = {
 
 const TRANSCRIPT_MESSAGES = {
   none: 'This video has no captions, so there’s no transcript.',
-  blocked: 'YouTube didn’t load captions yet. Play the video for a moment, then try again.',
-  empty: 'The captions for this video came back empty.',
-  error: 'Couldn’t load the transcript.'
+  ad: 'An ad is playing. The transcript loads as soon as it ends…',
+  loading: 'The video is still loading. Trying again…',
+  blocked: 'YouTube didn’t share the captions this time. Play the video for a few seconds, then try again.',
+  empty: 'The captions for this video came back empty. Try again, or pick another language.',
+  error: 'Couldn’t reach the video. Reload the YouTube tab, then try again.'
 };
 
 function savedTrack() {
@@ -1017,17 +1035,22 @@ function resetTranscript() {
 async function loadTranscript(wanted = savedTrack()) {
   const id = video.id;
   if (!id) return;
-  Object.assign(transcript, { videoId: id, status: 'loading', reason: '' });
+  Object.assign(transcript, { videoId: id, status: 'loading' });
+  if (!transcript.attempts) transcript.reason = '';
   renderTranscriptState();
   let response = null;
   try {
     response = await api.send('getTranscript', { lang: wanted.lang, kind: wanted.kind });
   } catch { /* tab busy */ }
   if (transcript.videoId !== id) return;
-  // The player can be a moment behind a new video: try again shortly.
-  if (response?.reason === 'loading' && transcript.attempts < 4) {
+  // The player can be a moment behind a new video, or busy with an ad: try again by itself.
+  const retry = { loading: [6, 1500], ad: [60, 3000] }[response?.reason];
+  if (retry && transcript.attempts < retry[0]) {
     transcript.attempts += 1;
-    setTimeout(() => { if (transcript.videoId === id) loadTranscript(wanted); }, 1500);
+    transcript.reason = response.reason;
+    transcript.status = 'loading';
+    renderTranscriptState();
+    setTimeout(() => { if (transcript.videoId === id) loadTranscript(wanted); }, retry[1]);
     return;
   }
   transcript.tracks = response?.tracks || [];
@@ -1074,7 +1097,9 @@ function renderTranscriptState() {
   const ready = status === 'ready';
   el.transcriptState.hidden = ready;
   el.transcriptSkeleton.hidden = status !== 'loading' && status !== 'idle';
-  setText(el.transcriptStateText, status === 'error' ? TRANSCRIPT_MESSAGES[reason] || TRANSCRIPT_MESSAGES.error : 'Loading the transcript…');
+  const waiting = status === 'loading' && TRANSCRIPT_MESSAGES[reason];
+  setText(el.transcriptStateText, status === 'error' ? TRANSCRIPT_MESSAGES[reason] || TRANSCRIPT_MESSAGES.error
+    : waiting || 'Loading the transcript…');
   el.transcriptRetry.hidden = !(status === 'error' && reason !== 'none');
   el.transcriptSearch.disabled = !ready;
   el.transcriptCopy.disabled = !ready;
@@ -3802,8 +3827,42 @@ async function poll() {
 
   const showConnection = (result) => {
     if (result === 'not-youtube') showIdle('Open any YouTube video and your controls appear here.');
-    else if (result === 'unreachable') showIdle('Couldn’t connect to this tab. Reload the YouTube page and try again.', { offerYouTube: false });
+    else if (result === 'unreachable') showIdle('Couldn’t connect to this tab. Reload the YouTube page and try again.', { offerYouTube: false, offerReload: true });
+    else if (result === 'stale') {
+      showIdle(`OneClickYT was updated to v${api.version}. Reload this YouTube tab once to use the new version.`,
+        { offerYouTube: false, offerReload: true, title: 'Almost ready' });
+    }
   };
+
+  let live = false;
+  const goLive = async () => {
+    if (api.isConnected()) await poll();
+    if (live) return;
+    live = true;
+    requestAnimationFrame(animateProgress);
+    api.send('flushStats').catch(() => {}).finally(refreshSaved);
+    setInterval(() => { if (api.isConnected()) poll(); }, POLL_MS);
+  };
+
+  // Reload the tab (after an update), then reconnect once it has loaded again.
+  el.reloadTab.addEventListener('click', async () => {
+    el.reloadTab.disabled = true;
+    setText(el.emptyText, 'Reloading the tab…');
+    await api.reloadTab();
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const result = await api.connect();
+      if (result === 'ok') {
+        el.reloadTab.disabled = false;
+        el.reloadTab.hidden = true;
+        toast(`Ready — OneClickYT v${api.version}`);
+        await goLive();
+        return;
+      }
+    }
+    el.reloadTab.disabled = false;
+    setText(el.emptyText, 'The tab is still loading. Open OneClickYT again in a moment.');
+  });
 
   if (isPanel) {
     // The side panel outlives tab switches: reconnect whenever the active tab changes.
@@ -3817,10 +3876,7 @@ async function poll() {
       }, 250);
     });
     showConnection(connection);
-    if (connection === 'ok') await poll();
-    requestAnimationFrame(animateProgress);
-    setInterval(() => { if (api.isConnected()) poll(); }, POLL_MS);
-    api.send('flushStats').catch(() => {}).finally(refreshSaved);
+    await goLive();
     return;
   }
 
@@ -3829,9 +3885,6 @@ async function poll() {
     return;
   }
 
-  await poll();
-  requestAnimationFrame(animateProgress);
-  // Pull this tab's unsaved time-saved seconds into storage, then show them.
-  api.send('flushStats').catch(() => {}).finally(refreshSaved);
-  setInterval(poll, POLL_MS);
+  // Pull this tab's unsaved time-saved seconds into storage, then show them (in goLive).
+  await goLive();
 })();

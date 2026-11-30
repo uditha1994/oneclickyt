@@ -186,6 +186,16 @@ Add `?state=idle` to preview the "no video" screen, `?state=nohome` for a YouTub
 ---
 
 ## ❓ FAQ
+### I updated OneClickYT but the new features don't show up
+Chrome keeps the old version running in YouTube tabs that were already open. Reload the extension at
+`chrome://extensions` (or `brave://extensions`), then reload your YouTube tabs once. The popup notices an old tab and
+offers a **Reload this tab** button.
+
+### The transcript won't load
+- While an ad plays, the popup waits and loads the transcript as soon as the ad ends.
+- If YouTube doesn't share its captions, OneClickYT reads YouTube's own transcript panel instead.
+- Videos without any captions have no transcript; the popup says so.
+
 ### Why isn't quality changing?
 Only resolutions the current video offers can be picked; the rest are greyed out.
 If the tab was open before you installed the extension, reload it once.
