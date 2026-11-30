@@ -3,11 +3,13 @@
 // talks to it through DOM events whose payloads are JSON strings, which
 // cross worlds safely.
 (() => {
-  if (window.__oneClickYTBridge) return;
-  window.__oneClickYTBridge = true;
+  // Versioned: after an extension update, an older bridge may still live in this tab.
+  // A new protocol name keeps the two from answering each other's requests.
+  if (window.__oneClickYTBridge2) return;
+  window.__oneClickYTBridge2 = true;
 
-  const REQUEST = 'oneclickyt:request';
-  const RESPONSE = 'oneclickyt:response';
+  const REQUEST = 'oneclickyt:request:2';
+  const RESPONSE = 'oneclickyt:response:2';
 
   const player = () => {
     const shorts = location.pathname.startsWith('/shorts/');
@@ -125,13 +127,25 @@
       const i = index(current.languageCode, current.kind === 'asr' ? 'asr' : '');
       if (i >= 0) return i;
     }
+    // The track YouTube marks as this video's own default (its spoken language).
+    const list = p.getPlayerResponse?.()?.captions?.playerCaptionsTracklistRenderer;
+    const audio = list?.audioTracks?.[list.defaultAudioTrackIndex ?? 0];
+    if (Number.isInteger(audio?.defaultCaptionTrackIndex) && tracks[audio.defaultCaptionTrackIndex]) {
+      return audio.defaultCaptionTrackIndex;
+    }
     const hl = (window.ytcfg?.get?.('HL') || navigator.language || 'en').split(/[-_]/)[0];
     for (const lang of [hl, 'en']) {
       const i = tracks.findIndex((t) => t.lang.split('-')[0] === lang && !t.kind);
       if (i >= 0) return i;
     }
     const written = tracks.findIndex((t) => !t.kind);
-    return written >= 0 ? written : 0;
+    if (written >= 0) return written;
+    // Only auto-generated tracks: prefer the page language, then English, before the first one.
+    for (const lang of [hl, 'en']) {
+      const i = tracks.findIndex((t) => t.lang.split('-')[0] === lang);
+      if (i >= 0) return i;
+    }
+    return 0;
   }
 
   async function signedCaptionUrl(p, videoId, track) {
@@ -188,6 +202,8 @@
 
   async function getTranscript(videoId, wanted) {
     const p = player();
+    // During an ad the player loads the ad's captions, not the video's: don't touch them now.
+    if (p?.classList.contains('ad-showing')) return { ok: false, reason: 'ad' };
     const tracks = captionTracks(p, videoId);
     if (!tracks) return { ok: false, reason: 'loading' };
     if (!tracks.length) return { ok: false, reason: 'none' };
@@ -272,6 +288,7 @@
     // A second language for the same video: another caption track, or a machine translation.
     async getSecondTrack(videoId, second) {
       const p = player();
+      if (p?.classList.contains('ad-showing')) return { ok: false, reason: 'ad' };
       const tracks = captionTracks(p, videoId);
       if (!tracks?.length) return { ok: false, reason: 'none' };
       const own = second.translateFrom ? null : tracks.find((t) => t.lang === second.lang && t.kind === (second.kind || ''));
