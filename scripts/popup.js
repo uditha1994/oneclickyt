@@ -141,6 +141,20 @@ const el = {
   floatWordText: $('#float-word-text'),
   floatMeaning: $('#float-meaning'),
   exportPack: $('#export-pack'),
+  exportAnki: $('#export-anki'),
+  shadowCard: $('#shadow-card'),
+  shadowPhase: $('#shadow-phase'),
+  shadowDots: $('#shadow-dots'),
+  shadowCheck: $('#shadow-check'),
+  shadowStop: $('#shadow-stop'),
+  shadowLine: $('#shadow-line'),
+  shadowMeter: $('#shadow-meter'),
+  shadowResult: $('#shadow-result'),
+  shadowScore: $('#shadow-score'),
+  shadowVerdict: $('#shadow-verdict-text'),
+  shadowPace: $('#shadow-pace'),
+  shadowPlay: $('#shadow-play'),
+  shadowNote: $('#shadow-note'),
   transcriptWrap: $('.transcript-wrap'),
   searchBox: $('.transcript-tools .search-box'),
   palette: $('#palette'),
@@ -339,6 +353,17 @@ function createExtensionApi() {
     },
     isConnected: () => !!tab,
     reloadTab: () => chrome.tabs.reload(tab.id),
+    // Shadowing phases from the YouTube tab (content.js → shadow:phase).
+    onShadowPhase: (listener) => chrome.runtime.onMessage.addListener((message, sender) => {
+      if (message?.type === 'shadow:phase' && sender.tab?.id === tab?.id) listener(message);
+      return false;
+    }),
+    // The popup can't show Chrome's microphone prompt, so a tab asks once for the extension.
+    openMicSetup: () => {
+      chrome.tabs.create({ url: chrome.runtime.getURL('mic.html') });
+      closePopup();
+    },
+    fakeSpeech: false,
     // Side panel: follow tab switches and navigations in this window.
     onTabChange(listener) {
       chrome.tabs.onActivated.addListener(listener);
@@ -355,6 +380,7 @@ function createExtensionApi() {
 }
 
 let previewReloaded = false;
+const previewShadow = { timer: null, listeners: [], emit: (message) => previewShadow.listeners.forEach((fn) => fn(message)) };
 function createPreviewApi() {
   const mode = new URLSearchParams(location.search).get('state');
   const store = {
@@ -505,8 +531,29 @@ function createPreviewApi() {
     getPlaylist: () => ({ ok: true, playlist: state.hasPlaylist ? previewPlaylist : null }),
     openPlaylistItem: ({ index }) => { previewPlaylist.items.forEach((item, i) => { item.current = i === index; }); previewPlaylist.position = index + 1; return { ok: true }; },
     setPeek: ({ value }) => { state.peek = !!value; return { ok: true, peek: state.peek }; },
-    shadowLine: () => ({ ok: true }),
-    stopShadow: () => ({ ok: true }),
+    shadowLine: ({ start, end, times, rate, speakMs }) => {
+      // Play the phases the content script would send, on timers.
+      clearTimeout(previewShadow.timer);
+      const listenMs = ((end - start) / rate) * 1000;
+      const turn = speakMs || (end - start) * 1000 + 900;
+      const step = (round) => {
+        previewShadow.emit({ type: 'shadow:phase', phase: 'listen', round, times, ms: listenMs });
+        previewShadow.timer = setTimeout(() => {
+          previewShadow.emit({ type: 'shadow:phase', phase: 'speak', round, times, ms: turn });
+          previewShadow.timer = setTimeout(() => {
+            if (round < times) step(round + 1);
+            else previewShadow.emit({ type: 'shadow:phase', phase: 'done', round, times });
+          }, turn);
+        }, listenMs);
+      };
+      setTimeout(() => step(1), 0);
+      return { ok: true };
+    },
+    stopShadow: () => {
+      clearTimeout(previewShadow.timer);
+      previewShadow.emit({ type: 'shadow:phase', phase: 'stopped' });
+      return { ok: true };
+    },
     playClips: ({ clips }) => { state.reel = { index: 0, total: clips.length }; return { ok: true, reel: state.reel }; },
     stopClips: () => { state.reel = null; return { ok: true }; },
     reloadSegments: () => ({ ok: true, status: 'ok' }),
@@ -537,6 +584,9 @@ function createPreviewApi() {
     isConnected: () => mode !== 'idle',
     reloadTab: async () => { previewReloaded = true; },
     onTabChange: () => {},
+    onShadowPhase: (listener) => { previewShadow.listeners.push(listener); },
+    openMicSetup: () => window.open('mic.html', '_blank'),
+    fakeSpeech: true,
     getCommands: async () => [
       { name: '_execute_action', description: '', shortcut: '⌥⇧Y' },
       { name: 'toggle-play', description: 'Play / pause the YouTube video', shortcut: '⌥⇧K' },
@@ -549,7 +599,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.13.2'
+    version: '1.14.0'
   };
 }
 
@@ -1174,7 +1224,7 @@ function renderTranscript() {
     const shadowBtn = document.createElement('button');
     shadowBtn.type = 'button';
     shadowBtn.className = 'line-note line-shadow';
-    shadowBtn.title = `Shadowing: hear this line ${shadowPrefs().times}× at ${shadowPrefs().rate}×, and repeat it out loud after each`;
+    shadowBtn.title = `Shadowing: hear this line ${shadowPrefs().times}× at ${shadowPrefs().rate}×, and repeat it out loud after each${shadowPrefs().check ? ' (speaking check on)' : ''}`;
     shadowBtn.setAttribute('aria-label', `Practise saying the line at ${formatTime(line.start)}`);
     shadowBtn.innerHTML = '<svg><use href="#i-mic"/></svg>';
     const actions = document.createElement('span');
@@ -1489,6 +1539,7 @@ async function saveMeaning() {
   const entry = vocab.items.find((v) => v.id === id);
   if (!entry) return;
   entry.meaning = meaning.slice(0, 200);
+  entry.editedAt = Date.now(); // tells sync this copy is newer
   await api.setLocal('vocab', vocab);
   toast('Meaning saved — you’ll review it in the library');
 }
@@ -2268,29 +2319,422 @@ function bindAutoChapters() {
 // Shadowing practice: hear a line slower, then say it yourself, a few times
 // ---------------------------------------------------------------------------
 function shadowPrefs() {
-  try { return { times: 3, rate: 0.75, ...JSON.parse(localStorage.getItem('oneclickyt-shadow') || '{}') }; } catch { return { times: 3, rate: 0.75 }; }
+  const defaults = { times: 3, rate: 0.75, check: false };
+  try { return { ...defaults, ...JSON.parse(localStorage.getItem('oneclickyt-shadow') || '{}') }; } catch { return defaults; }
 }
 
-function setShadowPrefs(change) {
+function setShadowPrefs(change, { quiet = false } = {}) {
   const next = { ...shadowPrefs(), ...change };
   try { localStorage.setItem('oneclickyt-shadow', JSON.stringify(next)); } catch { /* storage blocked */ }
-  toast(`Shadowing: ${next.times} times at ${next.rate}×`);
-  if (transcript.status === 'ready') renderTranscript();
+  if (!quiet) toast(`Shadowing: ${next.times} times at ${next.rate}×`);
+  if (!quiet && transcript.status === 'ready') renderTranscript();
 }
 
-let shadowRow = null;
+// A practice run: the content script plays the line and sends each phase (listen / speak /
+// done / stopped); this card follows it. With "Check me" on, your turn is recorded (to play
+// back), timed (your pace against the speaker's), and, where the browser has a speech service,
+// turned into words and lined up with the line's words.
+const practice = {
+  index: -1, line: null, length: 0, lang: '', phase: '', round: 0, times: 0, best: null, tries: 0,
+  stream: null, ctx: null, analyser: null, samples: null,
+  attempt: null, lastUrl: '', hideTimer: null, localAsr: null
+};
+const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+const ASR_KEY = 'oneclickyt-asr'; // 'off' once this browser's speech service has failed
+const asrOff = () => { try { return localStorage.getItem(ASR_KEY) === 'off'; } catch { return false; } };
+
+async function micState() {
+  try { return (await navigator.permissions.query({ name: 'microphone' })).state; } catch { return 'prompt'; }
+}
+
+// Opens the microphone for this practice run; false (and the setup tab) when it isn't allowed yet.
+async function ensureMic() {
+  if (api.fakeSpeech || practice.stream?.active) return true;
+  if (!navigator.mediaDevices?.getUserMedia || !globalThis.MediaRecorder) {
+    toast('This browser can’t record here — the speaking check is off', { error: true });
+    return false;
+  }
+  if ((await micState()) !== 'granted') {
+    toast('Allow the microphone once in the tab that opens');
+    setTimeout(() => api.openMicSetup(), 700);
+    return false;
+  }
+  try {
+    practice.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    practice.ctx = new AudioContext();
+    practice.analyser = practice.ctx.createAnalyser();
+    practice.analyser.fftSize = 1024;
+    practice.samples = new Float32Array(practice.analyser.fftSize);
+    practice.ctx.createMediaStreamSource(practice.stream).connect(practice.analyser);
+    practice.ctx.resume().catch(() => {}); // starts suspended when the click's gesture has run out
+    return true;
+  } catch (error) {
+    if (error?.name === 'NotAllowedError') setTimeout(() => api.openMicSetup(), 700);
+    toast(error?.name === 'NotFoundError' ? 'No microphone found' : 'Couldn’t open the microphone', { error: true });
+    return false;
+  }
+}
+
+function releaseMic() {
+  practice.stream?.getTracks().forEach((track) => track.stop());
+  practice.ctx?.close().catch(() => {});
+  Object.assign(practice, { stream: null, ctx: null, analyser: null });
+}
+
+// How long the line takes to say at 1×. Captions have no end times, and the next line can start
+// much later (music, pauses), so it's estimated from the text and capped by that gap.
+function spokenLength(i) {
+  const line = transcript.lines[i];
+  const lang = transcript.tracks[transcript.track]?.lang || '';
+  const perSecond = NO_SPACES.test(lang) ? 6 : 13; // characters
+  return Math.max(0.8, Math.min(lineEnd(i) - line.start, line.text.length / perSecond + 0.6));
+}
+
 async function startShadowing(i) {
   const line = transcript.lines[i];
-  const { times, rate } = shadowPrefs();
-  const response = await command('shadowLine', { start: line.start, end: lineEnd(i), times, rate }, 'Couldn’t start shadowing');
-  if (!response) return;
-  shadowRow?.classList.remove('shadowing');
-  shadowRow = transcript.rows[i];
-  shadowRow?.classList.add('shadowing');
+  if (!line) return;
+  const prefs = shadowPrefs();
+  const length = spokenLength(i);
+  if (prefs.check && !(await ensureMic())) {
+    if (!api.fakeSpeech && !practice.stream) return;
+  }
+  // With the check on, your turn is a little longer: time to start, and a margin for slower speech.
+  const speakMs = prefs.check ? Math.round(length * 1000 * 1.4 + 1600) : undefined;
+  const response = await command('shadowLine', { start: line.start, end: lineEnd(i), times: prefs.times, rate: prefs.rate, speakMs }, 'Couldn’t start shadowing');
+  if (!response) {
+    releaseMic();
+    return;
+  }
+  abortAttempt();
+  clearTimeout(practice.hideTimer);
+  Object.assign(practice, {
+    index: i, line, length, lang: transcript.tracks[transcript.track]?.lang || 'en',
+    phase: 'listen', round: 1, times: prefs.times, best: null, tries: 0
+  });
+  transcript.rows.forEach((row) => row?.classList.remove('shadowing'));
+  transcript.rows[i]?.classList.add('shadowing');
   pauseFollow();
-  toast(`Listen, then say it — ${times}× at ${rate}×`);
-  const total = ((lineEnd(i) - line.start) / rate + (lineEnd(i) - line.start) + 1) * times * 1000;
-  setTimeout(() => shadowRow?.classList.remove('shadowing'), total);
+  el.shadowLine.textContent = line.text;
+  el.shadowResult.hidden = true;
+  el.shadowNote.hidden = true;
+  el.shadowCheck.setAttribute('aria-pressed', String(prefs.check));
+  el.shadowCard.hidden = false;
+  renderPracticeHead();
+}
+
+function renderPracticeHead() {
+  const { phase, round, times } = practice;
+  el.shadowCard.dataset.phase = phase;
+  const label = {
+    listen: `Listen · ${round}/${times}`,
+    speak: shadowPrefs().check ? 'Your turn — speak now' : 'Your turn — say it out loud',
+    checking: 'Checking…',
+    checked: round < times ? 'Listen again in a moment' : 'Last try',
+    done: practice.best !== null ? `Done · best ${practice.best}%`
+      : practice.tries ? `Done · ${practice.tries} ${practice.tries === 1 ? 'try' : 'tries'} recorded` : 'Done — nice work',
+    stopped: 'Stopped'
+  }[phase] || '';
+  el.shadowPhase.textContent = label;
+  el.shadowDots.replaceChildren(...Array.from({ length: times }, (_, n) => {
+    const dot = document.createElement('i');
+    const finished = phase === 'done' || n < round - 1 || (n === round - 1 && ['speak', 'checking', 'checked'].includes(phase));
+    dot.className = finished ? 'done' : n === round - 1 ? 'now' : '';
+    return dot;
+  }));
+}
+
+function onShadowPhase(message) {
+  if (practice.index < 0 || el.shadowCard.hidden) return;
+  if (message.round) practice.round = message.round;
+  if (message.times) practice.times = message.times;
+  practice.phase = message.phase;
+  if (message.phase === 'speak') {
+    renderPracticeHead();
+    if (shadowPrefs().check) beginAttempt(message.ms || practice.length * 1000 + 900);
+    return;
+  }
+  // Any other phase ends the try in progress first.
+  const finished = finishAttempt();
+  renderPracticeHead();
+  if (message.phase === 'done' || message.phase === 'stopped') {
+    finished.then(() => {
+      renderPracticeHead();
+      releaseMic();
+      transcript.rows[practice.index]?.classList.remove('shadowing');
+      const keep = message.phase === 'done' && practice.tries > 0;
+      practice.hideTimer = setTimeout(closePractice, keep ? 20000 : message.phase === 'done' ? 2500 : 900);
+    });
+  }
+}
+
+function closePractice() {
+  clearTimeout(practice.hideTimer);
+  abortAttempt();
+  releaseMic();
+  transcript.rows[practice.index]?.classList.remove('shadowing');
+  el.shadowCard.hidden = true;
+  practice.index = -1;
+}
+
+// ---- One try: record, meter, recognise ----
+function beginAttempt(ms) {
+  abortAttempt();
+  const attempt = { chunks: [], heard: '', asr: false, asrError: '', levels: [], started: performance.now(), done: null };
+  practice.attempt = attempt;
+  if (practice.ctx?.state === 'suspended') practice.ctx.resume().catch(() => {});
+  el.shadowMeter.hidden = false;
+  el.shadowResult.hidden = true;
+  el.shadowLine.textContent = practice.line.text;
+  if (practice.stream) {
+    try {
+      attempt.recorder = new MediaRecorder(practice.stream);
+      attempt.recorder.ondataavailable = (event) => { if (event.data.size) attempt.chunks.push(event.data); };
+      attempt.stopped = new Promise((resolve) => { attempt.recorder.onstop = resolve; });
+      attempt.recorder.start();
+    } catch { attempt.recorder = null; }
+  }
+  if (Recognition && !asrOff() && !api.fakeSpeech) startRecognition(attempt);
+  // Level meter and voice timing, 20 times a second.
+  const bars = [...el.shadowMeter.children];
+  attempt.meter = setInterval(() => {
+    let level = 0;
+    if (practice.analyser) {
+      practice.analyser.getFloatTimeDomainData(practice.samples);
+      let sum = 0;
+      for (const v of practice.samples) sum += v * v;
+      level = Math.sqrt(sum / practice.samples.length);
+    } else if (api.fakeSpeech) {
+      const t = (performance.now() - attempt.started) / 1000;
+      level = t > 0.4 && t < 0.4 + practice.length * 1.1 ? 0.05 + Math.random() * 0.08 : 0.003;
+    }
+    attempt.levels.push([performance.now() - attempt.started, level]);
+    const height = Math.min(1, level / 0.12);
+    bars.forEach((bar, n) => {
+      const shape = 0.45 + 0.55 * Math.sin(((n + 1) / (bars.length + 1)) * Math.PI);
+      bar.style.height = `${4 + Math.round(18 * height * shape * (0.7 + Math.random() * 0.3))}px`;
+    });
+  }, 50);
+  // Finish a moment before the video plays again, so the recording doesn't hear it.
+  attempt.timer = setTimeout(() => finishAttempt(), Math.max(800, ms - 200));
+}
+
+async function startRecognition(attempt) {
+  try {
+    const recognition = new Recognition();
+    recognition.lang = practice.lang;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    // On-device recognition where the browser offers it (audio then stays on this computer).
+    if (typeof Recognition.available === 'function' && practice.localAsr === null) {
+      try { practice.localAsr = (await Recognition.available({ langs: [practice.lang], processLocally: true })) === 'available'; } catch { practice.localAsr = false; }
+    }
+    if (practice.localAsr && 'processLocally' in recognition) recognition.processLocally = true;
+    recognition.onresult = (event) => {
+      attempt.heard = [...event.results].map((result) => result[0]?.transcript || '').join(' ').trim();
+    };
+    recognition.onerror = (event) => {
+      attempt.asrError = event.error;
+      // No speech service in this browser (Brave, offline, blocked): stop trying for good.
+      if (['network', 'service-not-allowed', 'language-not-supported'].includes(event.error)) {
+        try { if (event.error !== 'language-not-supported') localStorage.setItem(ASR_KEY, 'off'); } catch { /* storage blocked */ }
+      }
+    };
+    attempt.ended = new Promise((resolve) => { recognition.onend = resolve; });
+    recognition.start();
+    attempt.recognition = recognition;
+    attempt.asr = true;
+  } catch {
+    attempt.asr = false;
+  }
+}
+
+function abortAttempt() {
+  const attempt = practice.attempt;
+  if (!attempt) return;
+  clearInterval(attempt.meter);
+  clearTimeout(attempt.timer);
+  try { attempt.recorder?.state === 'recording' && attempt.recorder.stop(); } catch { /* already stopped */ }
+  try { attempt.recognition?.abort(); } catch { /* already stopped */ }
+  practice.attempt = null;
+  el.shadowMeter.hidden = true;
+}
+
+function finishAttempt() {
+  const attempt = practice.attempt;
+  if (!attempt) return Promise.resolve();
+  if (attempt.done) return attempt.done;
+  attempt.done = (async () => {
+    clearInterval(attempt.meter);
+    clearTimeout(attempt.timer);
+    el.shadowMeter.hidden = true;
+    if (practice.phase === 'speak') {
+      practice.phase = 'checking';
+      renderPracticeHead();
+    }
+    try { if (attempt.recorder?.state === 'recording') attempt.recorder.stop(); } catch { /* already stopped */ }
+    try { attempt.recognition?.stop(); } catch { /* already stopped */ }
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    await Promise.race([Promise.all([attempt.stopped, attempt.ended].filter(Boolean)), wait(1500)]);
+    if (practice.attempt !== attempt) return;
+    practice.attempt = null;
+    if (attempt.chunks.length) {
+      if (practice.lastUrl) URL.revokeObjectURL(practice.lastUrl);
+      practice.lastUrl = URL.createObjectURL(new Blob(attempt.chunks, { type: attempt.recorder?.mimeType || 'audio/webm' }));
+    }
+    if (api.fakeSpeech) {
+      // Preview: pretend most of the line was heard.
+      const words = practice.line.text.split(/\s+/);
+      attempt.heard = words.filter((_, n) => n % 5 !== 3).join(' ');
+      attempt.asr = true;
+    }
+    showAttemptResult(attempt);
+    if (practice.phase === 'checking') {
+      practice.phase = 'checked';
+      renderPracticeHead();
+    }
+  })();
+  return attempt.done;
+}
+
+// ---- Comparing what you said with the line ----
+const NO_SPACES = /^(ja|zh|th|lo|km|my)\b/i;
+const foldWord = (word) => word.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’-]/g, '');
+function lineTokens(text, lang) {
+  if (NO_SPACES.test(lang)) return [...text].filter((c) => /[\p{L}\p{N}]/u.test(c)).map(foldWord);
+  return (text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu) || []).map(foldWord);
+}
+function nearlySame(a, b) {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  // One letter added, dropped or changed ("colour" / "color").
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i += 1;
+  return a.slice(i + (a.length >= b.length ? 1 : 0)) === b.slice(i + (b.length >= a.length ? 1 : 0));
+}
+// Which target words were said, in order (longest common subsequence).
+function matchWords(target, heard) {
+  const n = target.length;
+  const m = heard.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i][j] = nearlySame(target[i], heard[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const hit = new Set();
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (nearlySame(target[i], heard[j]) && dp[i][j] === dp[i + 1][j + 1] + 1) { hit.add(i); i += 1; j += 1; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) i += 1;
+    else j += 1;
+  }
+  return hit;
+}
+
+function renderMarkedLine(text, lang, hit) {
+  const parts = [];
+  let index = 0;
+  if (NO_SPACES.test(lang)) {
+    for (const c of text) {
+      if (/[\p{L}\p{N}]/u.test(c)) {
+        const span = document.createElement('span');
+        span.className = hit.has(index) ? 'hit' : 'miss';
+        span.textContent = c;
+        parts.push(span);
+        index += 1;
+      } else parts.push(c);
+    }
+  } else {
+    let last = 0;
+    for (const match of text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu)) {
+      if (match.index > last) parts.push(text.slice(last, match.index));
+      const span = document.createElement('span');
+      span.className = hit.has(index) ? 'hit' : 'miss';
+      span.textContent = match[0];
+      parts.push(span);
+      index += 1;
+      last = match.index + match[0].length;
+    }
+    if (last < text.length) parts.push(text.slice(last));
+  }
+  el.shadowLine.replaceChildren(...parts);
+}
+
+// How long you spoke: from the first to the last stretch clearly above the room's own noise
+// (its quietest moments), ignoring single clicks.
+function voicedSeconds(levels) {
+  if (levels.length < 4) return 0;
+  const sorted = levels.map(([, level]) => level).sort((a, b) => a - b);
+  const floor = sorted[Math.floor(sorted.length * 0.15)];
+  const threshold = Math.max(0.006, floor * 2.5);
+  let first = -1;
+  let last = -1;
+  for (let i = 1; i < levels.length; i += 1) {
+    if (levels[i][1] > threshold && levels[i - 1][1] > threshold) {
+      if (first < 0) first = levels[i - 1][0];
+      last = levels[i][0];
+    }
+  }
+  return first < 0 ? 0 : (last - first) / 1000;
+}
+
+function showAttemptResult(attempt) {
+  practice.tries += 1;
+  const spoke = voicedSeconds(attempt.levels);
+  const speaker = practice.length;
+  const target = lineTokens(practice.line.text, practice.lang);
+  const usedWords = attempt.asr && !attempt.asrError?.match(/network|service-not-allowed|not-allowed|language-not-supported|audio-capture/);
+  let score = null;
+  if (usedWords && target.length) {
+    const hit = matchWords(target, lineTokens(attempt.heard, practice.lang));
+    score = Math.round((100 * hit.size) / target.length);
+    renderMarkedLine(practice.line.text, practice.lang, hit);
+    practice.best = Math.max(practice.best ?? 0, score);
+  }
+  const silent = spoke < 0.3 && !attempt.heard;
+  el.shadowScore.textContent = silent ? '—' : score !== null ? `${score}%` : `${spoke.toFixed(1)}s`;
+  el.shadowScore.dataset.level = silent || score === null ? 'none' : score >= 85 ? 'high' : score >= 60 ? 'mid' : 'low';
+  el.shadowVerdict.textContent = silent
+    ? 'Didn’t hear you — speak up, or check the microphone'
+    : score === null ? 'Listen back and compare'
+      : score >= 85 ? 'Great — every word landed' : score >= 60 ? 'Close — try the red words again' : 'Keep going — listen once more';
+  const ratio = speaker ? spoke / speaker : 1;
+  const pace = silent ? '' : ratio > 1.3 ? 'a bit slow' : ratio < 0.7 ? 'a bit fast' : 'good pace';
+  el.shadowPace.textContent = silent ? '' : `You ${spoke.toFixed(1)} s · speaker ${speaker.toFixed(1)} s at 1× · ${pace}`;
+  el.shadowPlay.hidden = !practice.lastUrl;
+  el.shadowResult.hidden = false;
+  // Say once why there's no word check.
+  if (!usedWords && !el.shadowNote.dataset.shown) {
+    el.shadowNote.textContent = attempt.asrError === 'language-not-supported'
+      ? 'Word check doesn’t support this language here — your pace and recording still work.'
+      : 'This browser has no speech service for a word check (Brave doesn’t), so you get your pace and a recording to compare.';
+    el.shadowNote.hidden = false;
+    el.shadowNote.dataset.shown = '1';
+  }
+}
+
+async function toggleSpeakingCheck() {
+  const on = !shadowPrefs().check;
+  setShadowPrefs({ check: on }, { quiet: true });
+  el.shadowCheck.setAttribute('aria-pressed', String(on));
+  if (!on) {
+    abortAttempt();
+    releaseMic();
+    toast('Speaking check off');
+    return;
+  }
+  if (!(await ensureMic())) {
+    if (!api.fakeSpeech) {
+      el.shadowCheck.setAttribute('aria-pressed', 'false');
+      setShadowPrefs({ check: false }, { quiet: true });
+      return;
+    }
+  }
+  toast('Speaking check on — speak during your turn');
+  // Start the line again with the longer turn.
+  if (practice.index >= 0 && !['done', 'stopped'].includes(practice.phase)) startShadowing(practice.index);
 }
 
 // ---------------------------------------------------------------------------
@@ -2309,6 +2753,23 @@ async function downloadStudyPack() {
   }
   downloadText(JSON.stringify(pack, null, 2), `${safeName(video.title)}.oneclickyt.json`, 'application/json');
   toast('Study pack saved — share the file; they open it in the library');
+}
+
+// Anki: this video's notes, clips and words as flashcards (scripts/anki.js).
+async function downloadAnki() {
+  const vocab = ((await api.getLocal('vocab'))?.items || []).filter((v) => v.videoId === video.id);
+  let deck = 'OneClickYT';
+  try { deck = JSON.parse(localStorage.getItem('oneclickyt-anki') || '{}').deck || deck; } catch { /* storage blocked */ }
+  const { text, cards } = OneClickAnki.build({
+    videos: [{ id: video.id, title: video.title, author: video.author, items: notes.items }], words: vocab,
+    include: { notes: true, clips: true, words: true }, deck
+  });
+  if (!cards) {
+    toast('Add a note, clip or word first', { error: true });
+    return;
+  }
+  downloadText(text, `${safeName(video.title)} — Anki.txt`, 'text/plain;charset=utf-8');
+  toast(`${cards} Anki card${cards === 1 ? '' : 's'} saved — in Anki, File → Import`);
 }
 
 // ---------------------------------------------------------------------------
@@ -3208,6 +3669,22 @@ function bindExport() {
   el.exportParts.forEach((box) => box.addEventListener('change', renderExportPreview));
   el.exportCopy.addEventListener('click', async () => copyText(await renderExportPreview(), 'Page copied as Markdown'));
   el.exportPack.addEventListener('click', downloadStudyPack);
+  el.exportAnki.addEventListener('click', downloadAnki);
+  api.onShadowPhase(onShadowPhase);
+  el.shadowCheck.addEventListener('click', toggleSpeakingCheck);
+  el.shadowStop.addEventListener('click', () => {
+    if (['done', 'stopped'].includes(practice.phase)) closePractice();
+    else command('stopShadow').then(() => setTimeout(closePractice, 300));
+  });
+  el.shadowPlay.addEventListener('click', () => {
+    if (practice.lastUrl) new Audio(practice.lastUrl).play().catch(() => {});
+  });
+  el.shadowCard.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      el.shadowStop.click();
+    }
+  });
   el.exportDownload.addEventListener('click', async () => {
     const text = await renderExportPreview();
     downloadText(text, `${safeName(video.title || 'video')}.md`);
@@ -3341,9 +3818,11 @@ function paletteCommands() {
   add('Transcript', 'Reading mode', () => { showView('chapters'); setContentsMode('transcript'); setReading(true); }, { hint: 'R', keywords: 'article read' });
   add('Notes', 'New note', () => { showView('notes'); el.noteInput.focus(); }, { hint: 'N' });
   add('Notes', 'Share a study pack of this video', downloadStudyPack, { keywords: 'export friend file json' });
+  add('Notes', 'Export this video to Anki', downloadAnki, { keywords: 'flashcards deck cards study words' });
   for (const times of [2, 3, 5]) add('Shadowing', `Repeat each line ${times} times`, () => setShadowPrefs({ times }), { keywords: 'speak practice' });
   for (const rate of [0.5, 0.75, 1]) add('Shadowing', `Shadowing speed ${rate}×`, () => setShadowPrefs({ rate }), { keywords: 'speak practice slow' });
   add('Shadowing', 'Stop shadowing', () => command('stopShadow'), { keywords: 'speak practice' });
+  add('Shadowing', 'Speaking check on / off', toggleSpeakingCheck, { keywords: 'microphone record pronunciation speak score' });
   add('Notes', 'Export this video as a page', () => { showView('notes'); el.exportSheet.showPopover(); }, { keywords: 'markdown obsidian notion download' });
   add('Notes', 'Open the notes library', () => api.openLibrary(), { needsVideo: false });
   add('Notes', `Review notes${review.count ? ` (${review.count} due)` : ''}`, () => api.openLibrary('#review'), { needsVideo: false, keywords: 'spaced flashcards' });
