@@ -275,6 +275,11 @@ Turn on the **Skip ads** tile in the popup (experimental).
 
 ---
 
+## 🔒 Privacy
+OneClickYT has no server, no account and no analytics. Your notes stay in your browser; anything that leaves it
+(Sync, SponsorBlock, Anki, Notion, your Obsidian folder) is something you turn on. See [PRIVACY.md](PRIVACY.md).
+Publishing a new version: [RELEASE.md](RELEASE.md).
+
 ## 🤝 Contributing
 1. Fork the repo
 2. Create a branch (`git checkout -b feature/xyz`)
