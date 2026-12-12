@@ -57,6 +57,9 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Key points** (`G`, or ✦ next to Reading mode): Chrome's built-in AI summarises the video chapter by chapter on your
   computer — nothing is sent. Click a point to jump to it, or save them all as notes. Shown only where Chrome has its
   on-device model (Chrome 138+ on supported hardware); the first time it offers the one-time download
+- **Quiz me on this video** (`Q`, or the Quiz tab next to Key points): five multiple-choice questions written on your
+  computer by Chrome's built-in AI, one per part of the video. Answer with `1`–`4`; a miss shows why and jumps to the
+  moment that explains it, and **Save misses** turns them into notes so spaced review brings them back
 - **Export**: copy the transcript, or save it as Markdown with clickable timestamps; any caption language the video has
 - **Playlist planner** (Contents → Playlist, or the popup on a playlist page): total length, what's left (minus what
   you've already watched), how long that takes at your speed, and how much to watch each day to finish by a date.
@@ -79,6 +82,9 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
   type on *Basic*. Cards land in `OneClickYT::Words`, `::Notes` and `::Clips` (pick another deck name if you like), and
   exporting again later updates the cards you already have instead of adding copies (Anki 2.1.54 or newer).
   Optionally adds the video's thumbnail to the back of each card (loaded from YouTube, so it shows when online)
+- **Send to Anki** (with the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on and Anki open): the cards
+  go straight in, **with the frame saved with each note** on its back. Send again any time: changed cards are updated,
+  new ones added, frames Anki already has aren't sent again
 - **Spaced review**: your notes and clips come back like flashcards — a day after you write them, then 3, 7, 16 and
   35 days later. Review up to 20 a day in the library (keys `1` Again, `2` Got it, `3` Done with it); the popup's
   Library button shows how many are due. **Quiz me** hides one key word in each note until you press `Space`
@@ -89,6 +95,10 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Obsidian vault** (library → Obsidian): pick a folder in your vault and every video gets its own page — properties,
   clickable times, clips, bookmarks, frames — plus a Words page, kept up to date while the library is open. Write your
   own thoughts below the line at the end of a page and they stay. (Brave: turn on `brave://flags/#file-system-access-api`.)
+- **Notion** (library → Notion): a *YouTube notes* database in a page you pick, with a page per video — clickable times,
+  bookmarks, clips, the video's thumbnail as cover. The service worker updates it a few seconds after any note changes,
+  even with the library closed. Text you write below the line on a page stays; pages of videos you empty go to Notion's
+  trash unless you wrote in them. Uses your own integration secret, kept on this computer only
 - **Sync** (opt-in, from the library): notes and saved words follow you to other computers signed in to the same
   Chrome profile. Changes from two computers are merged, never overwritten. Chrome allows 8 KB per video and about
   100 KB in total; videos that don't fit stay on the computer they were written on. Words get up to about half of that
@@ -157,6 +167,7 @@ keyboard this way, in the popup and in the side panel.
 | `/` | Search the transcript |
 | `R` | Reading mode |
 | `G` | Key points (where Chrome has its built-in AI) |
+| `Q` | Quiz me on this video (same) |
 | `Shift`+click | Select transcript lines |
 | `T` / `I` | Theater mode / mini player |
 
@@ -211,6 +222,9 @@ scripts/review.js      Spaced review schedule, Quiz me word, review calendar and
 scripts/speak.js       Speaking check: microphone, recognition, word scoring and voice timing (popup and library)
 scripts/keypoints.js   Key points with Chrome's built-in Summarizer: sections, parsing, pinning points to lines
 scripts/vault.js       Obsidian vault pages: Markdown, frames, keeping your own text, the folder handle
+scripts/quiz.js        Quiz questions with Chrome's Prompt API: one per part, checked, shuffled, pinned to a line
+scripts/notion.js      Notion sync: the database, a page per video, replacing only OneClickYT's own blocks
+scripts/ankiconnect.js Send cards and frames straight into Anki through the AnkiConnect add-on
 scripts/anki.js        Anki export (tab-separated, with Anki's file headers), shared by the library and the popup
 mic.html, scripts/mic.js  One-time microphone permission page for the speaking check
 ```
@@ -239,6 +253,18 @@ offers a **Reload this tab** button.
 ### The speaking check says "Didn't hear you"
 Open the microphone page again (it opens by itself when the permission is missing) and check the level moves when you
 speak. On a Mac, also allow your browser under System Settings → Privacy & Security → Microphone.
+
+### Send to Anki says "Anki isn't answering"
+Anki has to be open, with the AnkiConnect add-on: in Anki, **Tools → Add-ons → Get Add-ons…**, code `2055492159`, then
+restart Anki. The first time, Anki asks whether to let OneClickYT in — choose **Yes**.
+
+### Notion says it can't see the page
+Notion integrations only see pages shared with them. Open the page in Notion, choose **•••** → **Connections**, add
+your integration, then connect again. The database is made inside that page.
+
+### There's no Key points or Quiz button
+Both use the AI model built into Chrome (Gemini Nano), which needs Chrome 138 or newer on a computer that can run it.
+Brave and other browsers don't have it, so the buttons stay hidden there.
 
 ### Why isn't quality changing?
 Only resolutions the current video offers can be picked; the rest are greyed out.

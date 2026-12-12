@@ -48,7 +48,12 @@ globalThis.OneClickAnki ??= (() => {
 
   const thumb = (id) => `<br><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" style="max-width:320px;width:100%;border-radius:8px">`;
 
-  function noteRow(video, note, deck, thumbs) {
+  // The frame saved with a note, as an Anki media file (only when sending through AnkiConnect:
+  // a text file can't carry pictures).
+  const frameFile = (video, note) => `oneclickyt-${video.id}-${note.id}.jpg`;
+  const frameImg = (name) => `<br><img src="${name}" alt="" style="max-width:320px;width:100%;border-radius:8px">`;
+
+  function noteRow(video, note, deck, thumbs, frames) {
     const kind = note.end ? 'clip' : note.bookmark ? 'bookmark' : 'note';
     const word = OneClickReview.clozeWord(note);
     const where = `<small>${esc(video.title || 'YouTube video')} · ${note.end ? 'clip' : 'note'} at ${formatTime(note.t)}</small>`;
@@ -56,10 +61,14 @@ globalThis.OneClickAnki ??= (() => {
       ? `${markWord(note.text, word, () => '<b>[…]</b>')}<br><br>${where}`
       : `What did you ${note.bookmark ? 'mark' : 'note'} here?<br><br>${where}`;
     const back = `${word ? markWord(note.text, word, (w) => `<b>${w}</b>`) : esc(note.text)}<br><br>${source(video, note)}`
-      + (note.end ? `<br><a href="${clipUrl(video.id, note)}">Play the clip</a>` : '')
-      + (thumbs ? thumb(video.id) : '');
+      + (note.end ? `<br><a href="${clipUrl(video.id, note)}">Play the clip</a>` : '');
+    const frame = frames?.[video.id]?.[note.id];
+    const media = frame ? [{ filename: frameFile(video, note), data: String(frame).split(',')[1] || '' }] : [];
+    const picture = media.length ? frameImg(media[0].filename) : thumbs ? thumb(video.id) : '';
     const tags = ['oneclickyt', `oneclickyt::${kind}`, video.author && `channel::${tag(video.author)}`].filter(Boolean);
-    return [`ocyt-${video.id}-${note.id}`, `${deck}::${kind === 'clip' ? 'Clips' : 'Notes'}`, front, back, tags.join(' ')];
+    const row = [`ocyt-${video.id}-${note.id}`, `${deck}::${kind === 'clip' ? 'Clips' : 'Notes'}`, front, back + picture, tags.join(' ')];
+    row.media = media;
+    return row;
   }
 
   function wordRow(word, video, deck, thumbs) {
@@ -89,14 +98,15 @@ globalThis.OneClickAnki ??= (() => {
 
   // videos: [{ id, title, author, items }], words: saved vocabulary entries.
   // include: { notes, clips, bookmarks, words } → booleans; thumbs adds the video's thumbnail
-  // (a YouTube image URL, so it shows when studying online). Returns { text, cards, rows }.
-  function build({ videos = [], words = [], include = {}, deck = 'OneClickYT', thumbs = false }) {
+  // (a YouTube image URL, so it shows when studying online); frames ({ videoId: { noteId: dataUrl } })
+  // puts each note's own frame there instead, as a media file (rows[i].media). Returns { text, cards, rows }.
+  function build({ videos = [], words = [], include = {}, deck = 'OneClickYT', thumbs = false, frames = null }) {
     const base = deckName(deck);
     const rows = [];
     for (const video of videos) {
       for (const note of [...(video.items || [])].sort((a, b) => a.t - b.t)) {
         const kind = note.end ? 'clips' : note.bookmark ? 'bookmarks' : 'notes';
-        if (include[kind] && String(note.text || '').trim()) rows.push(noteRow(video, note, base, thumbs));
+        if (include[kind] && String(note.text || '').trim()) rows.push(noteRow(video, note, base, thumbs, frames));
       }
     }
     if (include.words) {

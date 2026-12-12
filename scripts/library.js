@@ -58,6 +58,10 @@ const el = {
   ankiScopeRow: $('#anki-scope-row'),
   ankiScope: $('#anki-scope'),
   ankiThumbs: $('#anki-thumbs'),
+  ankiFrames: $('#anki-frames'),
+  ankiSend: $('#anki-send'),
+  ankiSendText: $('#anki-send-text'),
+  ankiStatus: $('#anki-status'),
   ankiScopeText: $('#anki-scope-text'),
   ankiDeck: $('#anki-deck'),
   ankiDeckPreview: $('#anki-deck-preview'),
@@ -65,6 +69,21 @@ const el = {
   ankiDownload: $('#anki-download'),
   ankiDownloadText: $('#anki-download-text'),
   vaultOpen: $('#vault-open'),
+  notionOpen: $('#notion-open'),
+  notion: $('#notion'),
+  notionClose: $('#notion-close'),
+  notionOff: $('#notion-off'),
+  notionOn: $('#notion-on'),
+  notionToken: $('#notion-token'),
+  notionLink: $('#notion-link'),
+  notionError: $('#notion-error'),
+  notionConnect: $('#notion-connect'),
+  notionConnectText: $('#notion-connect-text'),
+  notionWhere: $('#notion-where'),
+  notionStatus: $('#notion-status'),
+  notionView: $('#notion-view'),
+  notionNow: $('#notion-now'),
+  notionDisconnect: $('#notion-disconnect'),
   vault: $('#vault'),
   vaultClose: $('#vault-close'),
   vaultOff: $('#vault-off'),
@@ -198,7 +217,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.17.0'
+    version: '1.18.0'
   };
 }
 
@@ -885,11 +904,11 @@ async function restore(file) {
 // ---------------------------------------------------------------------------
 const ANKI_PREFS = 'oneclickyt-anki';
 function ankiPrefs() {
-  const defaults = { deck: 'OneClickYT', words: true, notes: true, clips: true, bookmarks: false, thumbs: false };
+  const defaults = { deck: 'OneClickYT', words: true, notes: true, clips: true, bookmarks: false, thumbs: false, frames: true };
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(ANKI_PREFS) || '{}') }; } catch { return defaults; }
 }
 function saveAnkiPrefs() {
-  const prefs = { deck: el.ankiDeck.value.trim() || 'OneClickYT', thumbs: el.ankiThumbs.checked };
+  const prefs = { deck: el.ankiDeck.value.trim() || 'OneClickYT', thumbs: el.ankiThumbs.checked, frames: el.ankiFrames.checked };
   el.ankiParts.forEach((input) => { prefs[input.dataset.anki] = input.checked; });
   try { localStorage.setItem(ANKI_PREFS, JSON.stringify(prefs)); } catch { /* storage blocked */ }
 }
@@ -925,9 +944,12 @@ function renderAnki() {
   const deck = OneClickAnki.deckName(el.ankiDeck.value);
   const subdecks = [include.words && 'Words', (include.notes || include.bookmarks) && 'Notes', include.clips && 'Clips'].filter(Boolean);
   el.ankiDeckPreview.textContent = subdecks.length ? subdecks.map((name) => `${deck}::${name}`).join(', ') : deck;
-  const { cards, rows } = OneClickAnki.build({ ...source, include, deck, thumbs: el.ankiThumbs.checked });
+  const { cards, rows } = OneClickAnki.build({ ...source, include, deck, thumbs: el.ankiThumbs.checked, frames: el.ankiFrames.checked ? frames : null });
+  const pictures = rows.filter((row) => row.media?.length).length;
   el.ankiDownload.disabled = !cards;
-  el.ankiDownloadText.textContent = cards ? `Download ${plural(cards, 'card')}` : 'Nothing to export';
+  el.ankiSend.disabled = !cards || ankiSending;
+  el.ankiDownloadText.textContent = 'Download file';
+  el.ankiSendText.textContent = cards ? `Send ${plural(cards, 'card')} to Anki${pictures ? ` · ${plural(pictures, 'frame')}` : ''}` : 'Nothing to export';
   // A look at the first card, rendered from the same HTML Anki will show.
   const first = rows.find((row) => row[1].endsWith('::Words')) || rows[0];
   if (!first) {
@@ -938,6 +960,11 @@ function renderAnki() {
     const div = document.createElement('div');
     div.className = `anki-face ${side}`;
     const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+    // A frame is a file name in Anki; here it's shown from the saved picture.
+    for (const img of doc.querySelectorAll('img')) {
+      const file = first.media?.find((m) => m.filename === img.getAttribute('src'));
+      if (file) img.src = `data:image/jpeg;base64,${file.data}`;
+    }
     div.append(...[...doc.body.childNodes].map((node) => document.importNode(node, true)));
     return div;
   };
@@ -949,6 +976,8 @@ function openAnki() {
   el.ankiDeck.value = prefs.deck;
   el.ankiParts.forEach((input) => { input.checked = !!prefs[input.dataset.anki]; });
   el.ankiThumbs.checked = !!prefs.thumbs;
+  el.ankiFrames.checked = prefs.frames !== false;
+  el.ankiStatus.hidden = true;
   el.ankiScope.checked = true;
   renderAnki();
   el.anki.showModal();
@@ -964,6 +993,52 @@ function downloadAnki() {
   download(text, `OneClickYT for Anki — ${today()}.txt`, 'text/plain;charset=utf-8');
   el.anki.close();
   toast(`${plural(cards, 'card')} saved — in Anki, choose File → Import`);
+}
+
+// Straight into Anki through AnkiConnect (scripts/ankiconnect.js), frames included.
+let ankiSending = false;
+function ankiStatus(tone, ...parts) {
+  el.ankiStatus.hidden = false;
+  el.ankiStatus.dataset.tone = tone;
+  el.ankiStatus.replaceChildren(...parts);
+}
+async function sendAnki() {
+  if (ankiSending) return;
+  const source = ankiSource();
+  const include = Object.fromEntries(el.ankiParts.map((input) => [input.dataset.anki, input.checked && !input.disabled]));
+  const deck = OneClickAnki.deckName(el.ankiDeck.value);
+  const { rows, cards } = OneClickAnki.build({ ...source, include, deck, thumbs: el.ankiThumbs.checked, frames: el.ankiFrames.checked ? frames : null });
+  if (!cards) return;
+  saveAnkiPrefs();
+  // Lets this page reach Anki on this computer (Chrome asks once).
+  try { await globalThis.chrome?.permissions?.request({ origins: ['http://127.0.0.1:8765/*'] }); } catch { /* not needed in every browser */ }
+  ankiSending = true;
+  el.ankiSend.disabled = true;
+  ankiStatus('', 'Connecting to Anki… If Anki asks whether to let OneClickYT in, choose Yes.');
+  try {
+    const result = await OneClickAnkiConnect.send(rows, {
+      onProgress: (done, total) => ankiStatus('', `Sending… ${done} of ${total}`)
+    });
+    const parts = [result.added && `${plural(result.added, 'new card')}`, result.updated && `${plural(result.updated, 'card')} updated`,
+      result.pictures && `${plural(result.pictures, 'frame')}`].filter(Boolean);
+    ankiStatus(result.failed ? 'error' : 'ok', parts.length ? `Done: ${parts.join(', ')}.` : 'Anki already has all of these, unchanged.',
+      result.failed ? ` ${plural(result.failed, 'card')} couldn’t be added.` : ` They’re in ${deck}.`);
+    toast(parts.length ? `Sent to Anki · ${parts.join(', ')}` : 'Anki was already up to date');
+  } catch (error) {
+    if (error?.code === 'offline') {
+      const link = document.createElement('a');
+      link.href = 'https://ankiweb.net/shared/info/2055492159';
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Get AnkiConnect';
+      ankiStatus('error', 'Anki isn’t answering. Open Anki — and if you haven’t yet, add the AnkiConnect add-on (Tools → Add-ons → Get Add-ons, code 2055492159), then restart Anki. ', link);
+    } else {
+      ankiStatus('error', `Anki said: ${error?.message || 'something went wrong'}`);
+    }
+  } finally {
+    ankiSending = false;
+    el.ankiSend.disabled = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1581,6 +1656,136 @@ function bindVault() {
 }
 
 // ---------------------------------------------------------------------------
+// Notion: the service worker keeps a database of video pages up to date (scripts/notion.js);
+// this page connects it and shows how it's going. Config and status live in chrome.storage.local.
+// ---------------------------------------------------------------------------
+const NOTION_ORIGIN = 'https://api.notion.com/*';
+const notionLocal = globalThis.chrome?.storage?.local;
+// The preview has no worker or Notion: a stand-in that "connects" and "syncs".
+const notionPreviewData = {};
+const notionData = {
+  get: async (keys) => (notionLocal ? notionLocal.get(keys) : Object.fromEntries(keys.map((k) => [k, notionPreviewData[k]]))),
+  set: async (values) => {
+    if (notionLocal) return notionLocal.set(values);
+    Object.assign(notionPreviewData, values);
+    refreshNotion();
+  },
+  remove: async (keys) => {
+    if (notionLocal) return notionLocal.remove(keys);
+    keys.forEach((k) => delete notionPreviewData[k]);
+    refreshNotion();
+  }
+};
+let notionView = { config: null, status: null, connecting: false };
+
+async function refreshNotion() {
+  const { notion, notionStatus } = await notionData.get(['notion', 'notionStatus']);
+  notionView = { ...notionView, config: notion || null, status: notionStatus || null };
+  renderNotion();
+}
+
+function renderNotion() {
+  const { config, status } = notionView;
+  const on = !!config?.token;
+  const broken = status?.state === 'error' && ['token', 'permission'].includes(status.code);
+  el.notionOpen.dataset.state = !on ? 'off' : status?.state === 'error' ? 'paused' : 'on';
+  el.notionOpen.title = !on ? 'Keep every video as a page in Notion'
+    : status?.state === 'error' ? `Notion: ${status.message}` : `Notion: keeping ${config.workspace || 'your workspace'} up to date`;
+  el.notionOff.hidden = on && !broken;
+  el.notionOn.hidden = !on || broken;
+  el.notionConnect.disabled = notionView.connecting;
+  el.notionConnectText.textContent = notionView.connecting ? 'Connecting…' : config?.databaseId ? 'Connect' : 'Connect and make the database';
+  if (broken && !notionView.connecting) notionError(status.message);
+  if (!on) return;
+  el.notionWhere.textContent = `${config.workspace || 'Notion'} · YouTube notes`;
+  el.notionView.href = config.url || 'https://www.notion.so';
+  const pages = status?.pages ?? 0;
+  el.notionStatus.textContent = !status ? 'Writing your pages…'
+    : status.state === 'working' ? (status.total ? `Writing… ${status.done} of ${status.total}` : 'Checking for changes…')
+      : status.state === 'error' ? status.message
+        : `${plural(pages, 'page')} · ${relativeTime(status.at)}`;
+  el.notionNow.disabled = status?.state === 'working';
+}
+
+function notionError(message) {
+  el.notionError.hidden = !message;
+  el.notionError.textContent = message || '';
+}
+
+async function connectNotion(event) {
+  event.preventDefault();
+  const token = el.notionToken.value.trim();
+  const link = el.notionLink.value.trim();
+  if (!token || !link) return;
+  notionError('');
+  // Lets OneClickYT reach api.notion.com (Chrome asks once).
+  if (notionLocal && !(await chrome.permissions.request({ origins: [NOTION_ORIGIN] }).catch(() => false))) {
+    notionError('OneClickYT needs permission to reach Notion to keep your pages there.');
+    return;
+  }
+  notionView.connecting = true;
+  renderNotion();
+  try {
+    const previous = notionView.config || {};
+    const result = notionLocal
+      ? await OneClickNotion.connect({ token, link, databaseId: previous.link === link ? previous.databaseId : null })
+      : await new Promise((resolve) => setTimeout(() => resolve({ databaseId: 'preview-db', workspace: 'Preview workspace', url: 'https://www.notion.so' }), 700));
+    // A different page means a new database: start the pages afresh.
+    if (previous.databaseId && previous.databaseId !== result.databaseId) await notionData.remove(['notionState']);
+    await notionData.remove(['notionStatus']);
+    await notionData.set({ notion: { token, link, ...result } });
+    el.notionToken.value = '';
+    toast('Connected — writing your pages to Notion');
+    if (!notionLocal) {
+      // Preview: pretend the worker wrote every video.
+      await notionData.set({ notionStatus: { state: 'working', done: 0, total: videos.length, at: Date.now() } });
+      setTimeout(() => notionData.set({ notionStatus: { state: 'ok', pages: videos.length, at: Date.now() } }), 900);
+    }
+  } catch (error) {
+    notionError(error?.message || 'Couldn’t connect to Notion');
+  } finally {
+    notionView.connecting = false;
+    await refreshNotion();
+  }
+}
+
+async function syncNotionNow() {
+  if (!notionLocal) {
+    await notionData.set({ notionStatus: { state: 'ok', pages: videos.length, at: Date.now() } });
+    return;
+  }
+  el.notionNow.disabled = true;
+  const status = await chrome.runtime.sendMessage({ type: 'notion:sync', all: true }).catch(() => null);
+  if (status?.state === 'ok') toast('Notion is up to date');
+}
+
+async function disconnectNotion() {
+  // The token goes; the database is remembered, so connecting the same page again reuses it.
+  const { token, ...rest } = notionView.config || {};
+  await notionData.set({ notion: rest });
+  await notionData.remove(['notionStatus']);
+  el.notionLink.value = rest.link || '';
+  await refreshNotion();
+  toast('Disconnected — your pages stay in Notion');
+}
+
+function bindNotion() {
+  el.notionOpen.addEventListener('click', () => {
+    el.notionLink.value ||= notionView.config?.link || '';
+    renderNotion();
+    el.notion.showModal();
+  });
+  el.notionClose.addEventListener('click', () => el.notion.close());
+  el.notionOff.addEventListener('submit', connectNotion);
+  el.notionNow.addEventListener('click', syncNotionNow);
+  el.notionDisconnect.addEventListener('click', disconnectNotion);
+  globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
+    if (area === 'local' && (changes.notion || changes.notionStatus)) refreshNotion();
+  });
+  refreshNotion();
+}
+
+// ---------------------------------------------------------------------------
 // Sync across computers (chrome.storage.sync, done by the service worker)
 // ---------------------------------------------------------------------------
 const SYNC_LABELS = {
@@ -1688,14 +1893,16 @@ async function toggleSync() {
   refreshReviewButton().then(() => { if (location.hash === '#review') openReview(); });
   bindBadgeToggle();
   bindVault();
+  bindNotion();
   store.onSyncChange(renderSync);
   renderSync();
   el.exportMd.addEventListener('click', exportMarkdown);
   el.ankiOpen.addEventListener('click', openAnki);
   el.ankiClose.addEventListener('click', () => el.anki.close());
   el.ankiDownload.addEventListener('click', downloadAnki);
+  el.ankiSend.addEventListener('click', sendAnki);
   el.anki.addEventListener('input', (event) => {
-    if (event.target === el.ankiDeck || event.target.matches('[data-anki], #anki-scope, #anki-thumbs')) renderAnki();
+    if (event.target === el.ankiDeck || event.target.matches('[data-anki], #anki-scope, #anki-thumbs, #anki-frames')) renderAnki();
   });
   el.ankiDeck.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') downloadAnki();

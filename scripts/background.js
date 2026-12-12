@@ -1,6 +1,6 @@
 // Service worker: context menus, SponsorBlock lookups, global keyboard shortcuts routed to
 // the YouTube tab you used last, notes sync, and the count of reviews due on the toolbar icon.
-importScripts('review.js');
+importScripts('review.js', 'notion.js');
 
 // ---- Context menu -------------------------------------------------------------
 // Menus persist across worker restarts, so create them only on install/update.
@@ -193,6 +193,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'open:library') {
     openLibrary();
     return false;
+  }
+  if (message?.type === 'notion:sync') {
+    notionSync({ all: !!message.all }).then(sendResponse, (error) => sendResponse({ state: 'error', message: error?.message }));
+    return true;
   }
   if (message?.type !== 'sponsorblock:segments') return false;
   getSegments(message.videoId, message.categories)
@@ -619,8 +623,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
       await setSyncStatus(full ? { state: 'full', wordsLocal: localOnly } : { wordsLocal: localOnly });
     });
   }
+  if (area === 'local' && changes[NOTION]) {
+    const before = changes[NOTION].oldValue;
+    const after = changes[NOTION].newValue;
+    if (after?.databaseId && after.databaseId !== before?.databaseId) queueNotion(0);
+  }
   const noteKeys = Object.keys(changes).filter((key) => NOTE_KEY.test(key));
   if (!noteKeys.length) return;
+  if (area === 'local') queueNotion();
   if (area === 'local') noteKeys.forEach((key) => pruneFrames(key, changes[key].newValue));
   if (area === 'local') {
     noteKeys.forEach((key) => queueLocalChange(key, changes[key]));
@@ -650,4 +660,80 @@ chrome.runtime.onStartup.addListener(() => {
   inSyncChain(async () => {
     if (await isSyncOn()) await syncAll();
   });
+  queueNotion(5000);
 });
+
+// ---- Notion -------------------------------------------------------------------------------
+// A page per video in the user's own Notion database (scripts/notion.js), updated a few seconds
+// after notes change. The token stays in chrome.storage.local on this computer.
+const NOTION = 'notion'; // { token, databaseId, url, workspace, link }
+const NOTION_STATE = 'notionState'; // { pages: { videoId: { pageId, anchorId, blocks, hash } } }
+const NOTION_STATUS = 'notionStatus'; // { state: working | ok | error, at, message, ... }
+const NOTION_ORIGIN = 'https://api.notion.com/*';
+let notionTimer = null;
+let notionRun = Promise.resolve();
+let notionAgain = false;
+
+function queueNotion(delay = 6000) {
+  clearTimeout(notionTimer);
+  notionTimer = setTimeout(() => notionSync(), delay);
+}
+
+// One run at a time; a change during a run means one more run after it.
+function notionSync(options) {
+  if (notionSync.busy) {
+    notionAgain = true;
+    return notionRun;
+  }
+  notionSync.busy = true;
+  notionRun = runNotion(options).finally(() => {
+    notionSync.busy = false;
+    if (notionAgain) {
+      notionAgain = false;
+      queueNotion(1000);
+    }
+  });
+  return notionRun;
+}
+
+async function setNotionStatus(status) {
+  const value = { ...status, at: Date.now() };
+  await chrome.storage.local.set({ [NOTION_STATUS]: value });
+  return value;
+}
+
+async function runNotion({ all = false } = {}) {
+  const { [NOTION]: config } = await chrome.storage.local.get(NOTION);
+  if (!config?.token || !config.databaseId) return { state: 'off' };
+  if (!(await chrome.permissions.contains({ origins: [NOTION_ORIGIN] }))) {
+    return setNotionStatus({ state: 'error', code: 'permission', message: 'OneClickYT needs permission to reach Notion — open the Notion dialog in the library and connect again.' });
+  }
+  const stored = await chrome.storage.local.get(null);
+  const videos = Object.entries(stored)
+    .filter(([key, value]) => NOTE_KEY.test(key) && Array.isArray(value?.items))
+    .map(([key, value]) => ({ id: key.slice('notes:'.length), title: value.title, author: value.author, updatedAt: value.updatedAt, items: value.items }));
+  const state = all ? { pages: Object.fromEntries(Object.entries(stored[NOTION_STATE]?.pages || {}).map(([id, page]) => [id, { ...page, hash: '' }])) } : stored[NOTION_STATE] || {};
+  const previous = stored[NOTION_STATUS] || {};
+  await setNotionStatus({ ...previous, state: 'working', done: 0, total: 0 });
+  try {
+    const result = await OneClickNotion.sync({
+      token: config.token,
+      databaseId: config.databaseId,
+      videos,
+      state,
+      // Writing the progress also keeps the worker awake through a long first sync.
+      onProgress: (done, total) => chrome.storage.local.set({ [NOTION_STATUS]: { ...previous, state: 'working', done, total, at: Date.now() } })
+    });
+    await chrome.storage.local.set({ [NOTION_STATE]: result.state });
+    return setNotionStatus({
+      state: result.failed ? 'error' : 'ok',
+      code: result.failed ? 'some' : '',
+      message: result.failed ? `${result.failed} page${result.failed === 1 ? '' : 's'} couldn’t be written: ${result.errors[0] || ''}` : '',
+      pages: Object.keys(result.state.pages).length,
+      last: { created: result.created, updated: result.updated, removed: result.removed }
+    });
+  } catch (error) {
+    if (error.partial) await chrome.storage.local.set({ [NOTION_STATE]: error.partial });
+    return setNotionStatus({ ...previous, state: 'error', code: error.code || 'error', message: error.message || 'Notion sync stopped' });
+  }
+}
