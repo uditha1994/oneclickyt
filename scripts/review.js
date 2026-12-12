@@ -2,7 +2,9 @@
 // Each note gets a Leitner step: "Got it" moves it up a step (seen again 1, 3, 7, 16, then 35
 // days later), "Again" sends it back to the start. A note that has never been reviewed is due
 // a day after its video's notes were last saved. State lives in chrome.storage.local as
-// reviewState: { "<videoId>:<noteId>" | "vocab:<id>": { step, due, retired? } }.
+// reviewState: { "<videoId>:<noteId>" | "vocab:<id>" | "line:<id>": { step, due, at, retired? } },
+// where `at` is when it was last graded (sync keeps the most recent grading).
+// Lines saved from the speaking check (speech.items with `saved`) are reviewed too.
 globalThis.OneClickReview ??= (() => {
   const DAY = 86400000;
   const INTERVALS = [1, 3, 7, 16, 35]; // days
@@ -35,15 +37,28 @@ globalThis.OneClickReview ??= (() => {
       const due = entry?.due ?? (word.addedAt || now) + DAY;
       if (due <= now) items.push({ key, kind: 'word', word, videoId: word.videoId, step: entry?.step ?? 0, due });
     }
+    // Lines to say again (saved from the speaking check, or scored low there).
+    for (const line of all.speech?.items || []) {
+      if (!line.saved) continue;
+      const key = `line:${line.id}`;
+      let entry = state[key];
+      // Saved again after "Done with it": it starts over.
+      if (entry?.retired) {
+        if (!((line.savedAt || 0) > (entry.at || 0))) continue;
+        entry = null;
+      }
+      const due = entry?.due ?? (line.savedAt || now) + DAY;
+      if (due <= now) items.push({ key, kind: 'line', line, videoId: line.videoId, step: entry?.step ?? 0, due });
+    }
     items.sort((a, b) => a.due - b.due);
     return { items: items.slice(0, Math.max(0, DAILY_LIMIT - reviewedToday)), total: items.length, reviewedToday };
   }
 
   // The next state of one note after a review. grade: 'again' | 'good' | 'retire'.
   function grade(entry, gradeName, now = Date.now()) {
-    if (gradeName === 'retire') return { ...entry, retired: true };
+    if (gradeName === 'retire') return { ...entry, retired: true, at: now };
     const step = gradeName === 'good' ? Math.min(INTERVALS.length - 1, (entry?.step ?? -1) + 1) : 0;
-    return { step, due: now + INTERVALS[step] * DAY };
+    return { step, due: now + INTERVALS[step] * DAY, at: now };
   }
 
   // Days until the next review if the note is marked "Got it" now (for the button hint).

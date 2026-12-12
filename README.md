@@ -39,12 +39,15 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Shadowing practice**: the 🎤 button on a transcript line plays it 3 times at 0.75×, pausing after each so you
   can say it out loud, then puts the speed back. A practice card follows along (listen → your turn). Change the
   repeats and speed from the command palette
-- **Speaking check** (opt-in, **Check me** on the practice card): during your turn OneClickYT listens, then shows your
+- **Speaking check** (opt-in, **Check** on the practice card): during your turn OneClickYT listens, then shows your
   pace against the speaker's and lets you play your try back. Where the browser has a speech service (Chrome), it also
   marks each word of the line it heard — green said, red missed — with a score. Brave has no speech service, so there
   you get your pace and the recording. The microphone is asked for once in a tab (the popup can't show Chrome's prompt),
   is on only while you practise, and nothing is saved or uploaded by OneClickYT; Chrome's own speech service may send
   the audio to Google unless it can recognise on the device
+- **Speaking history**: every practised line keeps its tries and best score (the card shows "Your best so far").
+  A line scored under 70 % goes into spaced review by itself; the 🕘 button on the card adds or removes any line. The
+  library's **Speaking** view lists them all, and review shows them as "say it out loud" cards with a link to hear it
 - **Reading mode** (`R`): the transcript as calm paragraphs with chapter headings, following the video. Select any words
   and press **Save quote** to keep them as a note with their exact time range
 - **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
@@ -67,7 +70,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
   video). Words show the word and its sentence in front, the meaning, translation and a link to the moment behind; notes
   hide one key word, like Quiz me; clips link to a play-only-this-clip URL. In Anki: **File → Import**, keep the note
   type on *Basic*. Cards land in `OneClickYT::Words`, `::Notes` and `::Clips` (pick another deck name if you like), and
-  exporting again later updates the cards you already have instead of adding copies (Anki 2.1.54 or newer)
+  exporting again later updates the cards you already have instead of adding copies (Anki 2.1.54 or newer).
+  Optionally adds the video's thumbnail to the back of each card (loaded from YouTube, so it shows when online)
 - **Spaced review**: your notes and clips come back like flashcards — a day after you write them, then 3, 7, 16 and
   35 days later. Review up to 20 a day in the library (keys `1` Again, `2` Got it, `3` Done with it); the popup's
   Library button shows how many are due. **Quiz me** hides one key word in each note until you press `Space`
@@ -76,7 +80,9 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Sync** (opt-in, from the library): notes and saved words follow you to other computers signed in to the same
   Chrome profile. Changes from two computers are merged, never overwritten. Chrome allows 8 KB per video and about
   100 KB in total; videos that don't fit stay on the computer they were written on. Words get up to about half of that
-  space (newest first, a few hundred words), with long sentences shortened in the synced copy only
+  space (newest first, a few hundred words), with long sentences shortened in the synced copy only. Your spaced-review
+  progress syncs too (about 12 KB, the most recently reviewed cards first), so a card you reviewed on one computer isn't
+  due again on the other
 
 ### ⚡ Smart
 - **Time saved**: how much time speed, silence skipping, sponsor skipping and ad skipping saved you, in total and today

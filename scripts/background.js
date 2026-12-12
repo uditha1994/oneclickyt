@@ -226,8 +226,10 @@ async function setSyncStatus(extra = {}) {
   const words = Object.entries(remote).filter(([key]) => WORD_KEY.test(key)).reduce((n, [, value]) => n + (value?.w?.length || 0), 0);
   const tooBig = extra.tooBig ?? previous.tooBig ?? [];
   const wordsLocal = extra.wordsLocal ?? previous.wordsLocal ?? 0;
+  const reviewLocal = extra.reviewLocal ?? previous.reviewLocal ?? 0;
+  const reviews = Object.entries(remote).filter(([key]) => REVIEW_KEY.test(key)).reduce((n, [, value]) => n + Object.keys(value?.e || {}).length, 0);
   const state = extra.state || (tooBig.length || wordsLocal ? 'partial' : 'ok');
-  await chrome.storage.local.set({ [SYNC_STATUS]: { state, synced, words, wordsLocal, tooBig, at: Date.now(), error: extra.error || '' } });
+  await chrome.storage.local.set({ [SYNC_STATUS]: { state, synced, words, wordsLocal, reviews, reviewLocal, tooBig, at: Date.now(), error: extra.error || '' } });
 }
 
 // Merge every given key between local and sync storage, writing each side once.
@@ -299,7 +301,9 @@ async function syncAll() {
   const keys = [...new Set([...Object.keys(local), ...Object.keys(remote)])].filter((key) => NOTE_KEY.test(key));
   const { full, tooBig } = await syncKeys(keys);
   const words = await syncWords();
-  await setSyncStatus(full || words.full ? { state: 'full', tooBig, wordsLocal: words.localOnly } : { tooBig, wordsLocal: words.localOnly });
+  const review = await syncReview();
+  const extra = { tooBig, wordsLocal: words.localOnly, reviewLocal: review.localOnly };
+  await setSyncStatus(full || words.full || review.full ? { state: 'full', ...extra } : extra);
 }
 
 // ---- Saved words sync -------------------------------------------------------------
@@ -443,6 +447,92 @@ function queueWordChange(change) {
   }, 1500);
 }
 
+// ---- Review progress sync ---------------------------------------------------------
+// The spaced-review schedule (`reviewState` in local storage) follows you too, in 4 items
+// `review:0` … `review:3`: { e: { key: [step (-1 = done with it), dueMinute, gradedMinute] } }.
+// For each note or word the most recent grading wins. At most 12 KB (the most recently graded
+// first); older entries stay on this computer. Nothing is ever deleted: an entry for a note that
+// no longer exists is ignored by the review.
+const REVIEW_KEY = /^review:[0-3]$/;
+const REVIEW_KEYS = ['review:0', 'review:1', 'review:2', 'review:3'];
+const REVIEW_BUDGET = 12 * 1024;
+const MINUTE = 60000;
+const hashBucket = (text, n) => {
+  let h = 0;
+  for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h % n;
+};
+const encodeReview = (entry) => [entry.retired ? -1 : entry.step ?? 0, Math.round((entry.due || 0) / MINUTE), Math.round((entry.at || 0) / MINUTE)];
+const decodeReview = ([step, due, at]) => (step === -1
+  ? { step: 0, due: due * MINUTE, at: at * MINUTE, retired: true }
+  : { step, due: due * MINUTE, at: at * MINUTE });
+
+async function syncReview() {
+  const [{ reviewState: localState = {} }, all] = await Promise.all([
+    chrome.storage.local.get('reviewState'), chrome.storage.sync.get(null)
+  ]);
+  const remote = {};
+  for (const key of REVIEW_KEYS) {
+    for (const [id, packed] of Object.entries(all[key]?.e || {})) {
+      if (Array.isArray(packed) && (!remote[id] || packed[2] > remote[id][2])) remote[id] = packed;
+    }
+  }
+  // The later grading wins; on a tie the same copy on every computer (the exact local one when equal).
+  const merged = { ...localState };
+  for (const [id, packed] of Object.entries(remote)) {
+    const mine = localState[id];
+    const local = mine && JSON.stringify(encodeReview(mine));
+    if (!mine || packed[2] > encodeReview(mine)[2] || (packed[2] === encodeReview(mine)[2] && JSON.stringify(packed) > local)) {
+      merged[id] = decodeReview(packed);
+    }
+  }
+  if (!same(merged, localState)) await chrome.storage.local.set({ reviewState: merged });
+
+  const others = Object.entries(all).reduce((n, [key, value]) => n + (REVIEW_KEY.test(key) ? 0 : itemSize(key, value)), 0);
+  const quota = chrome.storage.sync.QUOTA_BYTES || 102400;
+  const perBucket = Math.max(256, Math.min(ITEM_LIMIT, Math.floor(Math.min(REVIEW_BUDGET, quota - others - 4096) / REVIEW_KEYS.length)));
+  const buckets = REVIEW_KEYS.map(() => []);
+  const newest = Object.entries(merged).sort((a, b) => (b[1].at || 0) - (a[1].at || 0) || (a[0] < b[0] ? -1 : 1));
+  for (const [id, entry] of newest) buckets[hashBucket(id, REVIEW_KEYS.length)].push([id, encodeReview(entry)]);
+  const set = {};
+  const remove = [];
+  let localOnly = 0;
+  buckets.forEach((entries, i) => {
+    const key = REVIEW_KEYS[i];
+    const record = { e: {} };
+    let size = itemSize(key, record);
+    for (const [id, packed] of entries) {
+      const add = encoder.encode(JSON.stringify(id) + JSON.stringify(packed)).length + 2;
+      if (size + add > perBucket) { localOnly += 1; continue; }
+      record.e[id] = packed;
+      size += add;
+    }
+    if (!Object.keys(record.e).length) { if (all[key]) remove.push(key); }
+    else if (!same(record, all[key])) set[key] = record;
+  });
+  if (remove.length) await chrome.storage.sync.remove(remove);
+  let full = false;
+  try {
+    if (Object.keys(set).length) await chrome.storage.sync.set(set);
+  } catch (error) {
+    if (!/quota/i.test(String(error))) throw error;
+    full = true;
+  }
+  return { full, localOnly };
+}
+
+let reviewTimer = null;
+function queueReviewChange() {
+  clearTimeout(reviewTimer);
+  reviewTimer = setTimeout(() => {
+    inSyncChain(async () => {
+      if (!(await isSyncOn())) return;
+      const { full, localOnly } = await syncReview();
+      await setSyncStatus(full ? { state: 'full', reviewLocal: localOnly } : { reviewLocal: localOnly });
+    });
+  }, 2000);
+}
+
 // Local edits are batched: Chrome allows 120 sync writes a minute.
 const pendingKeys = new Map(); // key -> Set of removed note ids
 let pushTimer = null;
@@ -481,6 +571,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     });
   }
   if (area === 'local' && changes.vocab) queueWordChange(changes.vocab);
+  if (area === 'local' && changes.reviewState) queueReviewChange();
+  if (area === 'sync' && Object.keys(changes).some((key) => REVIEW_KEY.test(key))) queueReviewChange();
   if (area === 'sync' && Object.keys(changes).some((key) => WORD_KEY.test(key))) {
     inSyncChain(async () => {
       if (!(await isSyncOn())) return;

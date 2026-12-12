@@ -155,6 +155,8 @@ const el = {
   shadowPace: $('#shadow-pace'),
   shadowPlay: $('#shadow-play'),
   shadowNote: $('#shadow-note'),
+  shadowBest: $('#shadow-best'),
+  shadowSave: $('#shadow-save'),
   transcriptWrap: $('.transcript-wrap'),
   searchBox: $('.transcript-tools .search-box'),
   palette: $('#palette'),
@@ -599,7 +601,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.14.0'
+    version: '1.15.0'
   };
 }
 
@@ -2331,14 +2333,83 @@ function setShadowPrefs(change, { quiet = false } = {}) {
 }
 
 // A practice run: the content script plays the line and sends each phase (listen / speak /
-// done / stopped); this card follows it. With "Check me" on, your turn is recorded (to play
+// done / stopped); this card follows it. With "Check" on, your turn is recorded (to play
 // back), timed (your pace against the speaker's), and, where the browser has a speech service,
 // turned into words and lined up with the line's words.
 const practice = {
   index: -1, line: null, length: 0, lang: '', phase: '', round: 0, times: 0, best: null, tries: 0,
   stream: null, ctx: null, analyser: null, samples: null,
-  attempt: null, lastUrl: '', hideTimer: null, localAsr: null
+  attempt: null, lastUrl: '', hideTimer: null, localAsr: null, lineId: '', history: null
 };
+
+// ---- Speaking history: each practised line's tries and best score (local `speech`) ----
+// A line scored under 70 % goes into spaced review by itself (unless you took it out);
+// the Review pill on the card puts any line there, or takes it out.
+const SPEECH_LIMIT = 500;
+async function loadSpeech() {
+  const speech = (await api.getLocal('speech')) || { items: [] };
+  return Array.isArray(speech.items) ? speech : { items: [] };
+}
+async function saveSpeech(speech) {
+  // Keep every saved line, then the most recently practised others.
+  const saved = speech.items.filter((x) => x.saved);
+  const rest = speech.items.filter((x) => !x.saved).sort((a, b) => (b.practicedAt || 0) - (a.practicedAt || 0));
+  speech.items = [...saved, ...rest].slice(0, Math.max(SPEECH_LIMIT, saved.length));
+  await api.setLocal('speech', speech);
+}
+function renderPracticeHistory() {
+  const item = practice.history;
+  const best = item?.best;
+  el.shadowBest.hidden = !item?.tries && !item?.saved;
+  el.shadowBest.textContent = item?.tries
+    ? `${best != null ? `Your best so far: ${best}%` : 'No score yet'} · practised ${item.tries} time${item.tries === 1 ? '' : 's'}${item.saved ? ' · in review' : ''}`
+    : item?.saved ? 'In review' : '';
+  el.shadowBest.title = item ? `Practised ${item.tries} time${item.tries === 1 ? '' : 's'}${best != null ? ` · best ${best}%` : ''}` : '';
+  el.shadowSave.setAttribute('aria-pressed', String(!!item?.saved));
+  el.shadowSave.title = item?.saved ? 'In spaced review — click to take it out' : 'Bring this line back in spaced review to say it again';
+  el.shadowSave.setAttribute('aria-label', item?.saved ? 'In review — take this line out' : 'Practise this line again in review');
+}
+function newSpeechItem() {
+  const { line, index } = practice;
+  return {
+    id: practice.lineId, videoId: video.id, title: video.title, author: video.author, t: line.start,
+    end: lineEnd(index), text: line.text, lang: practice.lang, tries: 0, best: null, saved: false
+  };
+}
+async function recordPractice(score) {
+  if (!practice.lineId || !video.id) return;
+  const speech = await loadSpeech();
+  let item = speech.items.find((x) => x.id === practice.lineId);
+  if (!item) speech.items.push(item = newSpeechItem());
+  item.tries += 1;
+  item.practicedAt = Date.now();
+  let autoSaved = false;
+  if (score !== null) {
+    item.last = score;
+    item.best = Math.max(item.best ?? 0, score);
+    if (score < 70 && !item.saved && !item.dismissed) {
+      Object.assign(item, { saved: true, savedAt: Date.now() });
+      autoSaved = true;
+    }
+  }
+  await saveSpeech(speech);
+  practice.history = item;
+  renderPracticeHistory();
+  if (autoSaved) toast('This one goes into review — you’ll practise it again tomorrow');
+}
+async function togglePracticeSave() {
+  if (!practice.lineId) return;
+  const speech = await loadSpeech();
+  let item = speech.items.find((x) => x.id === practice.lineId);
+  if (!item) speech.items.push(item = newSpeechItem());
+  item.saved = !item.saved;
+  if (item.saved) Object.assign(item, { savedAt: Date.now(), dismissed: false });
+  else item.dismissed = true; // don't put it back by itself
+  await saveSpeech(speech);
+  practice.history = item;
+  renderPracticeHistory();
+  toast(item.saved ? 'Line saved — it comes back in spaced review' : 'Taken out of review');
+}
 const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 const ASR_KEY = 'oneclickyt-asr'; // 'off' once this browser's speech service has failed
 const asrOff = () => { try { return localStorage.getItem(ASR_KEY) === 'off'; } catch { return false; } };
@@ -2409,7 +2480,13 @@ async function startShadowing(i) {
   clearTimeout(practice.hideTimer);
   Object.assign(practice, {
     index: i, line, length, lang: transcript.tracks[transcript.track]?.lang || 'en',
-    phase: 'listen', round: 1, times: prefs.times, best: null, tries: 0
+    phase: 'listen', round: 1, times: prefs.times, best: null, tries: 0,
+    lineId: `${video.id}-${Math.round(line.start * 10)}`, history: null
+  });
+  loadSpeech().then((speech) => {
+    if (practice.index !== i) return;
+    practice.history = speech.items.find((x) => x.id === practice.lineId) || null;
+    renderPracticeHistory();
   });
   transcript.rows.forEach((row) => row?.classList.remove('shadowing'));
   transcript.rows[i]?.classList.add('shadowing');
@@ -2438,7 +2515,7 @@ function renderPracticeHead() {
   el.shadowDots.replaceChildren(...Array.from({ length: times }, (_, n) => {
     const dot = document.createElement('i');
     const finished = phase === 'done' || n < round - 1 || (n === round - 1 && ['speak', 'checking', 'checked'].includes(phase));
-    dot.className = finished ? 'done' : n === round - 1 ? 'now' : '';
+    dot.className = finished ? 'done' : n === round - 1 ? 'cur' : '';
     return dot;
   }));
 }
@@ -2693,6 +2770,7 @@ function showAttemptResult(attempt) {
     renderMarkedLine(practice.line.text, practice.lang, hit);
     practice.best = Math.max(practice.best ?? 0, score);
   }
+  if (!(spoke < 0.3 && !attempt.heard)) recordPractice(score);
   const silent = spoke < 0.3 && !attempt.heard;
   el.shadowScore.textContent = silent ? '—' : score !== null ? `${score}%` : `${spoke.toFixed(1)}s`;
   el.shadowScore.dataset.level = silent || score === null ? 'none' : score >= 85 ? 'high' : score >= 60 ? 'mid' : 'low';
@@ -2758,11 +2836,13 @@ async function downloadStudyPack() {
 // Anki: this video's notes, clips and words as flashcards (scripts/anki.js).
 async function downloadAnki() {
   const vocab = ((await api.getLocal('vocab'))?.items || []).filter((v) => v.videoId === video.id);
-  let deck = 'OneClickYT';
-  try { deck = JSON.parse(localStorage.getItem('oneclickyt-anki') || '{}').deck || deck; } catch { /* storage blocked */ }
+  // Same deck name and thumbnail choice as the library's Anki dialog (same extension origin).
+  let prefs = {};
+  try { prefs = JSON.parse(localStorage.getItem('oneclickyt-anki') || '{}'); } catch { /* storage blocked */ }
+  const deck = prefs.deck || 'OneClickYT';
   const { text, cards } = OneClickAnki.build({
     videos: [{ id: video.id, title: video.title, author: video.author, items: notes.items }], words: vocab,
-    include: { notes: true, clips: true, words: true }, deck
+    include: { notes: true, clips: true, words: true }, deck, thumbs: !!prefs.thumbs
   });
   if (!cards) {
     toast('Add a note, clip or word first', { error: true });
@@ -3672,6 +3752,7 @@ function bindExport() {
   el.exportAnki.addEventListener('click', downloadAnki);
   api.onShadowPhase(onShadowPhase);
   el.shadowCheck.addEventListener('click', toggleSpeakingCheck);
+  el.shadowSave.addEventListener('click', togglePracticeSave);
   el.shadowStop.addEventListener('click', () => {
     if (['done', 'stopped'].includes(practice.phase)) closePractice();
     else command('stopShadow').then(() => setTimeout(closePractice, 300));
