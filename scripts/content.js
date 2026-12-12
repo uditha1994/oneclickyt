@@ -1641,30 +1641,42 @@ if (!globalThis.__oneClickYTContent2) {
   }
 
   // ---- Shadowing practice: listen to one line, then say it yourself, a few times ----------------
+  // Each phase change is also sent to the popup (`shadow:phase`), which shows the practice card
+  // and, with the speaking check on, listens to you during your turn.
   const shadow = { timer: null, wait: null };
+  const tellPhase = (phase, extra = {}) => {
+    try {
+      chrome.runtime.sendMessage({ type: 'shadow:phase', phase, round: shadow.times - shadow.left + (phase === 'listen' ? 1 : 0), times: shadow.times, ...extra })
+        .catch(() => {});
+    } catch { /* extension reloaded */ }
+  };
 
-  function stopShadow({ restore = true } = {}) {
+  function stopShadow({ restore = true, quiet = false } = {}) {
     clearInterval(shadow.timer);
     clearTimeout(shadow.wait);
     const video = getVideo();
     if (restore && shadow.active && video) setRateQuietly(video, shadow.original);
+    if (shadow.active && !quiet) tellPhase('stopped');
     shadow.active = false;
   }
 
-  function shadowLine({ start, end, times = 3, rate = 0.75 }) {
-    stopShadow();
+  function shadowLine({ start, end, times = 3, rate = 0.75, speakMs }) {
+    stopShadow({ quiet: true });
     const video = getVideo();
     if (!video || !(end > start)) return { ok: false };
     Object.assign(shadow, {
       active: true, start, end, times, left: times, rate,
       original: silenceFast ? silenceNormalRate : video.playbackRate, phase: 'listen'
     });
+    // Time to speak: the line's own length at normal speed, plus a moment (longer when checked).
+    const turn = Number(speakMs) > 0 ? Math.min(30000, Number(speakMs)) : (end - start) * 1000 + 900;
     const listen = () => {
       shadow.phase = 'listen';
       setRateQuietly(video, rate);
       video.currentTime = start;
       video.play().catch(() => {});
       showOsd(`Listen · ${times - shadow.left + 1}/${times}`);
+      tellPhase('listen', { ms: Math.round(((end - start) / rate) * 1000) });
     };
     listen();
     shadow.timer = setInterval(() => {
@@ -1680,16 +1692,17 @@ if (!globalThis.__oneClickYTContent2) {
       shadow.left -= 1;
       shadow.phase = 'speak';
       showOsd(shadow.left > 0 ? 'Your turn — say it out loud' : 'Your turn — last time');
-      // Time to speak: the line's own length at normal speed, plus a moment.
+      tellPhase('speak', { ms: turn });
       shadow.wait = setTimeout(() => {
         if (!shadow.active) return;
         if (shadow.left > 0) {
           listen();
         } else {
-          stopShadow();
+          stopShadow({ quiet: true });
+          tellPhase('done');
           showOsd('Nice — done');
         }
-      }, (end - start) * 1000 + 900);
+      }, turn);
     }, 80);
     return { ok: true };
   }

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Microphone · OneClickYT</title>
+  <link rel="icon" href="assets/icon48.png">
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/mic.css">
+</head>
+<body>
+  <main class="mic" data-state="ask">
+    <div class="mic-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+      <span class="mic-level" id="level"></span>
+    </div>
+    <h1 id="title">Let OneClickYT hear you</h1>
+    <p id="text">The speaking check in shadowing listens during your turn, then shows which words of the line it heard and how your pace compares. Chrome can’t ask for the microphone inside the small popup, so it asks once here.</p>
+    <button type="button" class="mic-btn" id="allow">Allow the microphone</button>
+    <ul class="mic-facts">
+      <li><b>Only during your turn.</b> The microphone is on while you practise a line, and off when you stop.</li>
+      <li><b>Recordings stay here.</b> Your last try is kept in memory so you can play it back; nothing is saved or uploaded by OneClickYT.</li>
+      <li><b>Word check.</b> Chrome turns speech into words with its own speech service (on the device when it can, otherwise Google’s servers). Brave has no such service, so there you get your pace and a recording to compare by ear.</li>
+    </ul>
+  </main>
+  <script src="scripts/mic.js"></script>
+</body>
+</html>

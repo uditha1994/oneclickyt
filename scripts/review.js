@@ -49,5 +49,17 @@ globalThis.OneClickReview ??= (() => {
   // Days until the next review if the note is marked "Got it" now (for the button hint).
   const nextInterval = (entry) => INTERVALS[Math.min(INTERVALS.length - 1, (entry?.step ?? -1) + 1)];
 
-  return { dueItems, grade, nextInterval, keyOf, DAILY_LIMIT };
+  // Quiz me: the one key word to blank out of a note (the longest uncommon one), in notes of four
+  // words or more. Bookmarks stay whole. Used by review cards and the Anki export.
+  const CLOZE_STOP = new Set(('about after again also because before being could every first great other really should ' +
+    'something their there these thing things think those through where which while would your').split(' '));
+  function clozeWord(note) {
+    if (note.bookmark) return null;
+    const words = String(note.text || '').match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu) || [];
+    if (words.length < 4) return null;
+    const candidates = words.filter((w) => (w.length >= 5 || /\d/.test(w)) && !CLOZE_STOP.has(w.toLowerCase()));
+    return candidates.sort((a, b) => b.length - a.length)[0] || null;
+  }
+
+  return { dueItems, grade, nextInterval, keyOf, clozeWord, DAILY_LIMIT };
 })();

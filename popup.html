@@ -56,6 +56,7 @@
     <symbol id="i-command" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6.5a2.5 2.5 0 1 0-2.5 2.5H9zm0 0V17m0-8h6m-6 8a2.5 2.5 0 1 1-2.5-2.5H9zm6-8V6.5a2.5 2.5 0 1 1 2.5 2.5zm0 0v8m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5zm0 0H9"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
     <symbol id="i-word" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 9 5l5 14M5.8 14h6.4"/><path d="M15 9.5h5M17.5 7v13"/></symbol>
+    <symbol id="i-cards" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="13" height="14" rx="2"/><path d="M8 3.5h11a2 2 0 0 1 2 2V16"/><path d="M7 12h5M7 16h3"/></symbol>
     <symbol id="i-pack" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/></symbol>
     <symbol id="i-books" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="M16.6 5.2l3.6-.9 3 15.6-3.6.9z"/></symbol>
   </svg>
@@ -253,7 +254,10 @@
         <button type="button" class="tool-btn" id="export-copy"><svg><use href="#i-copy"/></svg> Copy</button>
         <button type="button" class="tool-btn primary" id="export-download"><svg><use href="#i-download"/></svg> Download .md</button>
       </div>
-      <button type="button" class="tool-btn" id="export-pack" title="Notes, clips and saved words for this video as one file a friend can import into their OneClickYT library"><svg><use href="#i-pack"/></svg> Share a study pack</button>
+      <div class="btn-row two share-row">
+        <button type="button" class="tool-btn" id="export-pack" title="Notes, clips and saved words for this video as one file a friend can import into their OneClickYT library"><svg><use href="#i-pack"/></svg> Study pack</button>
+        <button type="button" class="tool-btn" id="export-anki" title="This video’s notes, clips and saved words as Anki flashcards. In Anki: File → Import. For every video at once, use the library."><svg><use href="#i-cards"/></svg> Anki cards</button>
+      </div>
     </div>
 
     <!-- Daily watch time and the weekly report -->
@@ -485,6 +489,22 @@
                 <button type="button" id="float-word"><svg><use href="#i-word"/></svg><span id="float-word-text">Save word</span></button>
                 <input id="float-meaning" placeholder="Its meaning (optional) · Enter" aria-label="Meaning of the saved word" hidden>
               </div>
+              <section class="shadow-card" id="shadow-card" hidden aria-label="Shadowing practice">
+                <header class="shadow-head">
+                  <span class="shadow-phase" id="shadow-phase" aria-live="polite">Listen · 1/3</span>
+                  <span class="shadow-dots" id="shadow-dots" aria-hidden="true"></span>
+                  <button type="button" class="shadow-check" id="shadow-check" aria-pressed="false" title="Speaking check: listens to you during your turn and compares it with the line"><svg><use href="#i-mic"/></svg><span>Check me</span></button>
+                  <button type="button" class="icon-btn small" id="shadow-stop" aria-label="Stop shadowing" title="Stop (Esc)"><svg><use href="#i-x"/></svg></button>
+                </header>
+                <p class="shadow-line" id="shadow-line"></p>
+                <div class="shadow-meter" id="shadow-meter" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                <div class="shadow-result" id="shadow-result" hidden>
+                  <b class="shadow-score" id="shadow-score"></b>
+                  <span class="shadow-verdict"><span id="shadow-verdict-text"></span><small id="shadow-pace"></small></span>
+                  <button type="button" class="tool-btn small" id="shadow-play" title="Hear your last try"><svg><use href="#i-play"/></svg>You</button>
+                </div>
+                <small class="shadow-note" id="shadow-note" hidden></small>
+              </section>
               <div class="transcript-state" id="transcript-state">
                 <div class="skeleton" id="transcript-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
                 <p id="transcript-state-text">Loading the transcript…</p>
@@ -613,6 +633,7 @@
 
   <script src="scripts/schedule.js"></script>
   <script src="scripts/review.js"></script>
+  <script src="scripts/anki.js"></script>
   <script src="scripts/popup.js"></script>
 </body>
 </html>
