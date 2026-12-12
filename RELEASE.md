@@ -47,5 +47,5 @@ Load the unzipped folder at `chrome://extensions` (Developer mode → **Load unp
   - link the privacy policy: `https://github.com/uditha1994/oneclickyt/blob/main/PRIVACY.md`;
   - declare that the extension handles user-provided content (notes) and doesn't sell or transfer it.
 - [ ] **Permission justifications**: use the "Permissions" section of [PRIVACY.md](PRIVACY.md).
-- [ ] Add screenshots from `screenshots/`.
+- [ ] Add the images from `store/` (see store/LISTING.md).
 - [ ] Tag the release: `git tag -a v<version> -m "OneClickYT <version>" && git push origin v<version>`.
