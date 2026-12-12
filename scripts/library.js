@@ -45,6 +45,8 @@ const el = {
   reviewActions: $('#review-actions'),
   reviewDone: $('#review-done'),
   reviewDoneText: $('#review-done-text'),
+  rhythm: $('#rhythm'),
+  badgeToggle: $('#badge-toggle'),
   grades: [...document.querySelectorAll('[data-grade]')],
   clozeToggle: $('#cloze-toggle'),
   reviewReveal: $('#review-reveal'),
@@ -73,6 +75,10 @@ const store = globalThis.chrome?.storage?.local ? createExtensionStore() : creat
 function createExtensionStore() {
   return {
     getAll: () => chrome.storage.local.get(null),
+    get: (keys) => chrome.storage.local.get(keys),
+    getReview: () => OneClickReview.load(),
+    getBadge: async () => (await chrome.storage.sync.get({ reviewBadge: true })).reviewBadge,
+    setBadge: (on) => chrome.storage.sync.set({ reviewBadge: on }),
     setRaw: (values) => chrome.storage.local.set(values),
     set: (values) => chrome.storage.local.set(values),
     remove: (keys) => chrome.storage.local.remove(keys),
@@ -118,6 +124,15 @@ function createPreviewStore() {
         { id: 'b4', t: 1032, text: 'Bookmark · Counting weights and biases', bookmark: true }
       ]
     },
+    reviewLog: (() => {
+      const days = {};
+      for (let n = 1; n < 120; n += 1) {
+        // A steady habit with a few gaps, and a run of days up to yesterday.
+        if (n > 6 && (n % 7 === 3 || n % 11 === 0)) continue;
+        days[new Date(Date.now() - n * day).toLocaleDateString('en-CA')] = 3 + ((n * 7) % 17);
+      }
+      return { day: '', count: 0, days };
+    })(),
     speech: { items: [
       { id: 'prev1ew-540', videoId: 'prev1ew', title: 'Designing calm interfaces', author: 'Studio Notes', t: 54, end: 58, text: 'When spacing is predictable, people stop noticing it.', lang: 'en', tries: 4, best: 64, last: 64, practicedAt: Date.now() - 3 * day, saved: true, savedAt: Date.now() - 3 * day },
       { id: 'prev1ew-1600', videoId: 'prev1ew', title: 'Designing calm interfaces', author: 'Studio Notes', t: 160, end: 165, text: 'Restraint is the hardest part. Pick one accent colour and defend it.', lang: 'en', tries: 2, best: 92, last: 92, practicedAt: Date.now() - day, saved: false }
@@ -137,10 +152,15 @@ function createPreviewStore() {
   };
   const listeners = [];
   const syncListeners = [];
+  let badgeOn = true;
   let syncOn = false;
   const notify = () => listeners.forEach((listener) => listener());
   return {
     getAll: async () => structuredClone(data),
+    getReview: async () => structuredClone(data),
+    getBadge: async () => badgeOn,
+    setBadge: async (on) => { badgeOn = on; },
+    get: async (keys) => structuredClone(Object.fromEntries([].concat(keys).filter((key) => key in data).map((key) => [key, data[key]]))),
     setRaw: async (values) => { Object.assign(data, structuredClone(values)); },
     set: async (values) => { Object.assign(data, structuredClone(values)); notify(); },
     remove: async (keys) => { [].concat(keys).forEach((key) => delete data[key]); notify(); },
@@ -149,7 +169,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.15.0'
+    version: '1.16.0'
   };
 }
 
@@ -925,15 +945,17 @@ function renderReviewText(note, reveal) {
 }
 
 async function refreshReviewButton() {
-  const all = await store.getAll();
+  const all = await store.getReview();
   const { items } = OneClickReview.dueItems(all);
+  const { current, today: doneToday } = OneClickReview.streaks(OneClickReview.reviewDays(all));
   el.reviewOpen.hidden = items.length === 0 && !el.review.open;
   el.reviewCount.textContent = String(items.length);
-  el.reviewOpen.title = `${items.length} note${items.length === 1 ? '' : 's'} to review today`;
+  el.reviewOpen.title = `${items.length} note${items.length === 1 ? '' : 's'} to review today`
+    + (current ? ` · ${current}-day streak${doneToday ? '' : ' — review today to keep it'}` : '');
 }
 
 async function openReview() {
-  const all = await store.getAll();
+  const all = await store.getReview();
   const due = OneClickReview.dueItems(all);
   Object.assign(reviewSession, { items: due.items, index: 0, done: 0, state: all.reviewState || {}, log: all.reviewLog || {} });
   if (!el.review.open) el.review.showModal();
@@ -949,9 +971,12 @@ function showReviewCard() {
   el.reviewCard.hidden = !item;
   el.reviewActions.hidden = !item;
   el.reviewDone.hidden = !!item;
+  stopSay({ release: item?.kind !== 'line' });
+  el.grades.forEach((b) => b.classList.remove('suggested'));
   if (!item) {
+    renderRhythm();
     el.reviewDoneText.textContent = reviewSession.done
-      ? `You reviewed ${plural(reviewSession.done, 'note')}. The next ones come back over the coming days.`
+      ? `You reviewed ${plural(reviewSession.done, 'card')}. The next ones come back over the coming days.`
       : 'Nothing to review right now. Notes come back a day after you write them, then less and less often.';
     refreshReviewButton();
     return;
@@ -992,11 +1017,9 @@ function showLineCard(item) {
   el.reviewText.classList.add('line');
   el.reviewText.textContent = line.text;
   reviewSession.answer?.remove();
-  const hint = document.createElement('p');
-  hint.className = 'review-hint';
-  hint.textContent = 'Read it aloud at the speaker’s pace. Not sure? Open the moment and shadow it again with Check me.';
-  el.reviewText.after(hint);
-  reviewSession.answer = hint;
+  const box = sayBlock(item);
+  el.reviewText.after(box);
+  reviewSession.answer = box;
   reviewSession.cloze = null;
   el.reviewReveal.hidden = true;
   const days = OneClickReview.nextInterval(reviewSession.state[item.key]);
@@ -1048,17 +1071,309 @@ async function gradeReview(gradeName) {
   const item = reviewSession.items[reviewSession.index];
   if (!item) return;
   // Start from the stored schedule: sync may have brought in gradings from another computer.
-  const { reviewState: stored = {} } = await store.getAll();
+  const { reviewState: stored = {} } = await store.get('reviewState');
   reviewSession.state = { ...reviewSession.state, ...stored };
   reviewSession.state[item.key] = OneClickReview.grade(reviewSession.state[item.key], gradeName);
-  const day = today();
-  const log = reviewSession.log?.day === day ? reviewSession.log : { day, count: 0 };
-  log.count += 1;
+  const log = OneClickReview.logReview(reviewSession.log);
   reviewSession.log = log;
   reviewSession.done += 1;
   reviewSession.index += 1;
   await store.setRaw({ reviewState: reviewSession.state, reviewLog: log });
   showReviewCard();
+}
+
+// ---------------------------------------------------------------------------
+// Say it: the speaking check on a line card (shared code in scripts/speak.js)
+// ---------------------------------------------------------------------------
+// Press Say it (or S), read the line; it stops by itself a moment after you finish. Words that
+// landed turn green, missed ones red, and the grade that fits the score is suggested.
+const say = { mic: null, attempt: null, url: '', box: null, noted: false, opening: false };
+const fakeSpeech = !globalThis.chrome?.storage?.local; // the preview has no microphone
+
+function sayBlock(item) {
+  const box = document.createElement('div');
+  box.className = 'say';
+  box.dataset.state = 'idle';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn say-btn';
+  const label = document.createElement('span');
+  label.textContent = 'Say it';
+  const key = document.createElement('kbd');
+  key.textContent = 'S';
+  btn.append(icon('mic'), label, key);
+  btn.addEventListener('click', () => (say.attempt ? finishSay() : startSay(item)));
+  const meter = document.createElement('div');
+  meter.className = 'say-meter';
+  meter.hidden = true;
+  meter.append(...Array.from({ length: 14 }, () => document.createElement('i')));
+  const result = document.createElement('div');
+  result.className = 'say-result';
+  result.hidden = true;
+  const score = document.createElement('b');
+  score.className = 'line-score';
+  const words = document.createElement('span');
+  const verdict = document.createElement('span');
+  verdict.className = 'say-verdict';
+  const pace = document.createElement('small');
+  pace.className = 'say-pace';
+  words.append(verdict, pace);
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'btn ghost say-play';
+  play.textContent = 'Play back';
+  play.hidden = true;
+  play.addEventListener('click', () => { if (say.url) new Audio(say.url).play().catch(() => {}); });
+  result.append(score, words, play);
+  const hint = document.createElement('p');
+  hint.className = 'review-hint';
+  hint.textContent = item.line.best != null
+    ? 'Read it aloud at the speaker’s pace — it stops by itself when you finish.'
+    : 'Read it aloud at the speaker’s pace. Open the moment first if you want to hear it again.';
+  box.append(btn, meter, result, hint);
+  Object.assign(box, { parts: { btn, label, meter, result, score, verdict, pace, play, hint } });
+  say.box = box;
+  return box;
+}
+
+async function startSay(item) {
+  const box = say.box;
+  if (!box || say.attempt) return;
+  const { line } = item;
+  const lang = line.lang || 'en';
+  const { parts } = box;
+  if (!fakeSpeech && !say.mic) {
+    if (!navigator.mediaDevices?.getUserMedia || !globalThis.MediaRecorder) {
+      parts.hint.textContent = 'This browser can’t record here.';
+      return;
+    }
+    if (say.opening) return;
+    say.opening = true;
+    parts.label.textContent = 'Starting…';
+    try {
+      say.mic = await OneClickSpeak.openMic();
+    } catch (error) {
+      parts.label.textContent = 'Say it';
+      parts.hint.replaceChildren(error?.name === 'NotFoundError' ? 'No microphone found. ' : 'The microphone is blocked for OneClickYT. ');
+      if (error?.name !== 'NotFoundError') {
+        const link = document.createElement('a');
+        link.href = 'mic.html';
+        link.target = '_blank';
+        link.textContent = 'Allow it once';
+        parts.hint.append(link);
+      }
+      return;
+    } finally {
+      say.opening = false;
+    }
+    // The card may have changed while the microphone opened.
+    if (say.box !== box) return;
+  }
+  // At 1× the speaker takes about this long (captions have no end times, so it's estimated).
+  const speaker = Math.min(Math.max(0.8, (line.end ?? line.t + 8) - line.t), OneClickSpeak.estimateSeconds(line.text, lang));
+  const attempt = { item, lang, speaker, levels: [], chunks: [], started: performance.now(), session: null, loudAt: 0, spokeAt: 0 };
+  say.attempt = attempt;
+  if (say.mic?.ctx.state === 'suspended') say.mic.ctx.resume().catch(() => {});
+  if (say.mic) {
+    try {
+      attempt.recorder = new MediaRecorder(say.mic.stream);
+      attempt.recorder.ondataavailable = (event) => { if (event.data.size) attempt.chunks.push(event.data); };
+      attempt.stopped = new Promise((resolve) => { attempt.recorder.onstop = resolve; });
+      attempt.recorder.start();
+    } catch { attempt.recorder = null; }
+    OneClickSpeak.recognise(lang).then((session) => {
+      if (say.attempt === attempt) attempt.session = session;
+      else try { session.recognition?.abort(); } catch { /* not started */ }
+    });
+  }
+  box.dataset.state = 'rec';
+  parts.label.textContent = 'Stop';
+  parts.meter.hidden = false;
+  parts.result.hidden = true;
+  el.reviewText.textContent = line.text;
+  el.grades.forEach((b) => b.classList.remove('suggested'));
+  const bars = [...parts.meter.children];
+  const limit = Math.min(30, attempt.speaker * 1.6 + 4) * 1000;
+  let threshold = 0.012;
+  attempt.meter = setInterval(() => {
+    const t = performance.now() - attempt.started;
+    const level = say.mic ? say.mic.level()
+      : t > 500 && t < 500 + attempt.speaker * 1100 ? 0.05 + Math.random() * 0.08 : 0.003;
+    attempt.levels.push([t, level]);
+    // The room's own noise, re-estimated every half second.
+    if (attempt.levels.length % 10 === 0) threshold = OneClickSpeak.noiseThreshold(attempt.levels);
+    if (level > threshold) {
+      attempt.spokeAt ||= t;
+      attempt.loudAt = t;
+    }
+    const height = Math.min(1, level / 0.12);
+    bars.forEach((bar, n) => {
+      const shape = 0.45 + 0.55 * Math.sin(((n + 1) / (bars.length + 1)) * Math.PI);
+      bar.style.height = `${4 + Math.round(20 * height * shape * (0.7 + Math.random() * 0.3))}px`;
+    });
+    // Stop a little after you finish speaking, or at the limit.
+    const spokeEnough = attempt.spokeAt && attempt.loudAt - attempt.spokeAt > 400;
+    if ((spokeEnough && t - attempt.loudAt > 1300) || t > limit) finishSay();
+  }, 50);
+}
+
+async function finishSay() {
+  const attempt = say.attempt;
+  const box = say.box;
+  if (!attempt || attempt.finishing || !box) return;
+  attempt.finishing = true;
+  clearInterval(attempt.meter);
+  const { parts } = box;
+  box.dataset.state = 'checking';
+  parts.label.textContent = 'Checking…';
+  parts.btn.disabled = true;
+  parts.meter.hidden = true;
+  try { if (attempt.recorder?.state === 'recording') attempt.recorder.stop(); } catch { /* already stopped */ }
+  try { attempt.session?.recognition?.stop(); } catch { /* already stopped */ }
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await Promise.race([Promise.all([attempt.stopped, attempt.session?.ended].filter(Boolean)), wait(1500)]);
+  if (say.attempt !== attempt) return;
+  say.attempt = null;
+  parts.btn.disabled = false;
+  if (attempt.chunks.length) {
+    if (say.url) URL.revokeObjectURL(say.url);
+    say.url = URL.createObjectURL(new Blob(attempt.chunks, { type: attempt.recorder?.mimeType || 'audio/webm' }));
+  }
+  const { line } = attempt.item;
+  let heard = attempt.session?.heard || '';
+  let usable = attempt.session ? OneClickSpeak.wordsUsable(attempt.session) : false;
+  if (fakeSpeech) {
+    heard = line.text.split(/\s+/).filter((_, n) => n % 5 !== 3).join(' ');
+    usable = true;
+  }
+  const spoke = OneClickSpeak.voicedSeconds(attempt.levels);
+  const silent = spoke < 0.3 && !heard;
+  const result = usable && !silent ? OneClickSpeak.score(line.text, heard, attempt.lang) : null;
+  const score = result?.score ?? null;
+  if (result) el.reviewText.replaceChildren(...OneClickSpeak.markedParts(line.text, attempt.lang, result.hit));
+  box.dataset.state = 'done';
+  parts.label.textContent = 'Say it again';
+  parts.result.hidden = false;
+  parts.score.textContent = silent ? '—' : score !== null ? `${score}%` : `${spoke.toFixed(1)}s`;
+  parts.score.dataset.level = silent ? 'none' : OneClickSpeak.level(score);
+  parts.verdict.textContent = silent ? 'Didn’t hear you — speak up, or check the microphone'
+    : score === null ? 'Listen back and compare with the video' : OneClickSpeak.verdict(score);
+  parts.pace.textContent = silent ? '' : `You ${spoke.toFixed(1)} s · speaker about ${attempt.speaker.toFixed(1)} s · ${OneClickSpeak.pace(spoke, attempt.speaker)}`;
+  parts.play.hidden = !say.url || fakeSpeech;
+  if (!usable && !silent && !say.noted) {
+    say.noted = true;
+    parts.hint.textContent = attempt.session?.error === 'language-not-supported'
+      ? 'The word check doesn’t support this language here — your pace and recording still work.'
+      : 'This browser has no speech service for a word check (Brave doesn’t), so you get your pace and a recording to compare.';
+  }
+  if (silent) return;
+  // Suggest the grade that fits; the choice stays yours.
+  if (score !== null) {
+    const pick = el.grades.find((b) => b.dataset.grade === (score >= 60 ? 'good' : 'again'));
+    pick?.classList.add('suggested');
+    pick?.focus();
+  }
+  await recordSay(attempt.item, score);
+}
+
+// The try counts in the line's history (Speaking view), like a try in the popup.
+async function recordSay(item, score) {
+  const { speech } = await store.get('speech');
+  const saved = speech?.items?.find((x) => x.id === item.line.id);
+  if (!saved) return;
+  saved.tries = (saved.tries || 0) + 1;
+  saved.practicedAt = Date.now();
+  if (score !== null) {
+    saved.last = score;
+    saved.best = Math.max(saved.best ?? 0, score);
+  }
+  item.line = { ...item.line, ...saved };
+  await store.set({ speech });
+}
+
+function stopSay({ release = false } = {}) {
+  const attempt = say.attempt;
+  if (attempt) {
+    clearInterval(attempt.meter);
+    try { if (attempt.recorder?.state === 'recording') attempt.recorder.stop(); } catch { /* already stopped */ }
+    try { attempt.session?.recognition?.abort(); } catch { /* already stopped */ }
+    say.attempt = null;
+  }
+  say.box = null;
+  if (release) {
+    say.mic?.close();
+    say.mic = null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Review calendar: the last 20 weeks, a streak, and the toolbar count
+// ---------------------------------------------------------------------------
+const RHYTHM_WEEKS = 20;
+const rhythmLevel = (n) => (!n ? 0 : n < 5 ? 1 : n < 10 ? 2 : n < 20 ? 3 : 4);
+
+async function renderRhythm() {
+  const all = await store.getReview();
+  const days = OneClickReview.reviewDays(all);
+  const { current, best, today: doneToday, total } = OneClickReview.streaks(days);
+  const root = el.rhythm;
+  root.hidden = total === 0;
+  if (!total) return;
+  // Columns are weeks (Sunday first), the last one ends with today.
+  const now = new Date();
+  const cells = [];
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() - (RHYTHM_WEEKS - 1) * 7, 12);
+  let shownTotal = 0;
+  let shownDays = 0;
+  for (let n = 0; n < RHYTHM_WEEKS * 7; n += 1) {
+    const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + n, 12);
+    const cell = document.createElement('i');
+    if (date > now) {
+      cell.className = 'future';
+    } else {
+      const count = days[OneClickReview.dayOf(date)] || 0;
+      shownTotal += count;
+      shownDays += count ? 1 : 0;
+      cell.dataset.l = String(rhythmLevel(count));
+      cell.title = `${date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${count ? plural(count, 'review') : 'no reviews'}`;
+    }
+    cells.push(cell);
+  }
+  const grid = document.createElement('div');
+  grid.className = 'rhythm-grid';
+  grid.setAttribute('role', 'img');
+  grid.setAttribute('aria-label', `Review calendar: ${plural(shownTotal, 'review')} on ${plural(shownDays, 'day')} in the last ${RHYTHM_WEEKS} weeks`);
+  grid.append(...cells);
+  const stat = (value, label) => {
+    const box = document.createElement('div');
+    const b = document.createElement('b');
+    b.textContent = value;
+    const small = document.createElement('small');
+    small.textContent = label;
+    box.append(b, small);
+    return box;
+  };
+  const stats = document.createElement('div');
+  stats.className = 'rhythm-stats';
+  stats.append(
+    stat(String(current), 'day streak'),
+    stat(String(best), 'best streak'),
+    stat(String(total), total === 1 ? 'review' : 'reviews')
+  );
+  const note = document.createElement('p');
+  note.className = 'rhythm-note';
+  note.textContent = current
+    ? doneToday ? `Come back tomorrow to make it ${current + 1}.` : `Review today to keep your ${current}-day streak.`
+    : 'A few cards a day is enough to keep them.';
+  root.replaceChildren(stats, grid, note);
+}
+
+async function bindBadgeToggle() {
+  el.badgeToggle.checked = await store.getBadge();
+  el.badgeToggle.addEventListener('change', async () => {
+    await store.setBadge(el.badgeToggle.checked);
+    toast(el.badgeToggle.checked ? 'The toolbar icon shows how many are due' : 'Toolbar count off');
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1132,6 +1447,7 @@ async function toggleSync() {
   el.reviewOpen.addEventListener('click', openReview);
   el.reviewClose.addEventListener('click', () => el.review.close());
   el.review.addEventListener('close', () => {
+    stopSay({ release: true });
     if (location.hash === '#review') history.replaceState(null, '', location.pathname);
     refreshReviewButton();
   });
@@ -1154,6 +1470,11 @@ async function toggleSync() {
       reveal();
       return;
     }
+    if ((event.key === 's' || event.key === 'S') && !event.metaKey && !event.ctrlKey && !event.altKey && say.box) {
+      event.preventDefault();
+      say.box.parts.btn.click();
+      return;
+    }
     const grade = { 1: 'again', 2: 'good', 3: 'retire' }[event.key];
     if (grade && !el.reviewActions.hidden) {
       event.preventDefault();
@@ -1161,6 +1482,7 @@ async function toggleSync() {
     }
   });
   refreshReviewButton().then(() => { if (location.hash === '#review') openReview(); });
+  bindBadgeToggle();
   store.onSyncChange(renderSync);
   renderSync();
   el.exportMd.addEventListener('click', exportMarkdown);

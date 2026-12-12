@@ -195,9 +195,26 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
 3. **Anki thumbnails**: an option to add the video's thumbnail to the back of each card (a YouTube image URL — no
    `.apkg` or media folder needed; shown when studying online).
 
+## v1.16 — built now (Lighter and more rewarding)
+1. **Say it in review**: line cards in the library's review get a **Say it** button (`S`). It records, stops by itself
+   1.3 s after you finish, marks the words that landed, scores the line, shows your pace and a recording to play back,
+   and suggests the grade (60 % and up: Got it). Each try counts in the line's speaking history. The microphone,
+   recognition and scoring code moved into `scripts/speak.js`, shared with the popup's practice card.
+2. **Review calendar and streak**: the end of a review shows the last 20 weeks as a calendar, the current and best
+   streak and the total. `reviewLog` now keeps a year of daily counts; days before that, and reviews on other
+   computers, are filled in from each card's last grading (which syncs).
+3. **Due count on the toolbar icon**: the service worker counts what's due (notes, words, lines; up to the daily 20)
+   and shows it on the icon, re-counted on changes and every 30 minutes (`alarms`, no permission warning). A shortcut's
+   flash still shows first. Off from the end of a review.
+4. **Optimisations**:
+   - The hide/highlight scanner skips its card walk entirely when there are no rules (YouTube changes the page
+     constantly, so this ran many times a second for nothing).
+   - The popup redraws the progress bar every frame only while the video plays, and stops polling when hidden.
+   - Review counts read only notes, words, lines and progress (`getKeys`), not transcripts, resume points and watch
+     history; sync reads key names only to find notes.
+   - The voice threshold is capped at clear-speech level, so a try that's mostly talking still times correctly.
+
 ## Next
-- **Speaking check in review**: say a line card's text into the microphone right in the library and score it there.
-- **Review heatmap**: a calendar of the days you reviewed and practised, with a streak.
 - **Anki frames**: the exact frame at each note's moment (needs capturing frames while the video plays, then an `.apkg`).
 
 ## Later

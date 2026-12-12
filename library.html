@@ -112,6 +112,8 @@
       <div class="empty-mark"><svg><use href="#i-review"/></svg></div>
       <h3>All caught up</h3>
       <p id="review-done-text">Come back tomorrow for the next ones.</p>
+      <section class="rhythm" id="rhythm" aria-label="Your review rhythm" hidden></section>
+      <label class="toggle badge-toggle"><input type="checkbox" id="badge-toggle" checked> Show how many are due on the toolbar icon</label>
     </div>
   </dialog>
 
@@ -144,6 +146,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-action" hidden>Undo</button></div>
 
   <script src="scripts/review.js"></script>
+  <script src="scripts/speak.js"></script>
   <script src="scripts/anki.js"></script>
   <script src="scripts/library.js"></script>
 </body>
