@@ -128,6 +128,15 @@ const el = {
   goalActions: $$('[data-goal-action]'),
   reportTrend: $('#report-trend'),
   readToggle: $('#read-toggle'),
+  kpToggle: $('#kp-toggle'),
+  kpCard: $('#kp-card'),
+  kpSub: $('#kp-sub'),
+  kpClose: $('#kp-close'),
+  kpBody: $('#kp-body'),
+  kpFoot: $('#kp-foot'),
+  kpSave: $('#kp-save'),
+  kpCopy: $('#kp-copy'),
+  kpRedo: $('#kp-redo'),
   transcriptDual: $('#transcript-dual'),
   autoChapters: $('#auto-chapters'),
   autoChaptersNote: $('#auto-chapters-note'),
@@ -225,6 +234,7 @@ const el = {
   noteStamp: $('#note-stamp'),
   noteInput: $('#note-input'),
   noteAutoPause: $('#note-autopause'),
+  noteFrames: $('#note-frames'),
   noteList: $('#note-list'),
   noteEmpty: $('#note-empty'),
   notesCount: $('#notes-count'),
@@ -366,6 +376,7 @@ function createExtensionApi() {
       closePopup();
     },
     fakeSpeech: false,
+    summarizer: () => globalThis.Summarizer,
     // Side panel: follow tab switches and navigations in this window.
     onTabChange(listener) {
       chrome.tabs.onActivated.addListener(listener);
@@ -566,6 +577,17 @@ function createPreviewApi() {
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#e3262c'; ctx.fillRect(0, 0, 320, 180);
       return { ok: true, dataUrl: canvas.toDataURL('image/png') };
+    },
+    noteFrame: () => {
+      // A gradient with the time on it, standing in for the video.
+      const canvas = document.createElement('canvas');
+      canvas.width = 320; canvas.height = 180;
+      const ctx = canvas.getContext('2d');
+      const gradient = ctx.createLinearGradient(0, 0, 320, 180);
+      gradient.addColorStop(0, '#1d2b53'); gradient.addColorStop(1, '#e3262c');
+      ctx.fillStyle = gradient; ctx.fillRect(0, 0, 320, 180);
+      ctx.fillStyle = '#fff'; ctx.font = '700 28px system-ui'; ctx.fillText(formatTime(state.currentTime), 20, 160);
+      return { ok: true, frame: { src: canvas.toDataURL('image/jpeg', 0.72), t: state.currentTime } };
     }
   };
   return {
@@ -589,6 +611,7 @@ function createPreviewApi() {
     onShadowPhase: (listener) => { previewShadow.listeners.push(listener); },
     openMicSetup: () => window.open('mic.html', '_blank'),
     fakeSpeech: true,
+    summarizer: () => previewSummarizer,
     getCommands: async () => [
       { name: '_execute_action', description: '', shortcut: '⌥⇧Y' },
       { name: 'toggle-play', description: 'Play / pause the YouTube video', shortcut: '⌥⇧K' },
@@ -601,7 +624,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.16.0'
+    version: '1.17.0'
   };
 }
 
@@ -1174,6 +1197,8 @@ function renderTranscriptState() {
   }
   el.transcriptSearch.disabled = !ready;
   el.transcriptCopy.disabled = !ready;
+  el.kpToggle.disabled = !ready;
+  if (!ready) closeKeypoints();
   el.transcriptDownload.disabled = !ready;
   el.transcriptStamps.disabled = !ready;
   if (!ready) el.transcriptNow.hidden = true;
@@ -3341,15 +3366,294 @@ async function copyText(text, message) {
 }
 
 // ---------------------------------------------------------------------------
+// Key points: Chrome's built-in AI summarises the transcript on this computer
+// (scripts/keypoints.js). Each point links to its moment and can be saved as a note.
+// ---------------------------------------------------------------------------
+const KP = globalThis.OneClickKeyPoints;
+const kp = { key: '', sections: null, abort: null, cache: null };
+const KP_CACHE = 'keypoints'; // { "<videoId>|<lang>": { at, title, sections } }, the last 30 videos
+const kpKey = () => `${video.id}|${transcript.tracks[transcript.track]?.lang || ''}|${transcript.tracks[transcript.track]?.kind || ''}`;
+
+// The preview has no model: a stand-in that "downloads" once, then picks a few sentences.
+const previewSummarizer = (() => {
+  let downloaded = false;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  return {
+    availability: async () => (downloaded ? 'available' : 'downloadable'),
+    async create({ monitor }) {
+      const target = new EventTarget();
+      monitor?.(target);
+      if (!downloaded) {
+        for (const loaded of [0, 0.35, 0.7, 1]) {
+          await wait(250);
+          target.dispatchEvent(Object.assign(new Event('downloadprogress'), { loaded }));
+        }
+        downloaded = true;
+      }
+      return {
+        async summarize(text) {
+          await wait(350);
+          const sentences = text.split(/(?<=[.!?])\s+/).filter((x) => x.length > 30);
+          return sentences.filter((_, i) => i % Math.max(1, Math.floor(sentences.length / 3)) === 0).slice(0, 3)
+            .map((x) => `- ${x.slice(0, 120)}`).join('\n') || '- A short part without much to say.';
+        },
+        destroy() {}
+      };
+    }
+  };
+})();
+
+// Show the button only where Chrome can run the model at all.
+async function initKeypoints() {
+  const Summarizer = api.summarizer();
+  let state = 'unavailable';
+  try { state = Summarizer?.availability ? await Summarizer.availability(KP.OPTIONS) : 'unavailable'; } catch { /* old API */ }
+  el.kpToggle.hidden = state === 'unavailable';
+}
+
+function kpMessage(...parts) {
+  const box = document.createElement('div');
+  box.className = 'kp-msg';
+  box.append(...parts);
+  el.kpBody.replaceChildren(box);
+  el.kpFoot.hidden = true;
+  return box;
+}
+
+function renderKeypointSection(section) {
+  const wrap = document.createElement('section');
+  wrap.className = 'kp-section';
+  const head = document.createElement('h3');
+  const at = document.createElement('button');
+  at.type = 'button';
+  at.textContent = formatTime(section.from);
+  at.title = 'Jump here';
+  at.addEventListener('click', () => seekTo(section.from));
+  head.append(at, section.title ? `${section.title}${section.part ? ` (${section.part})` : ''}` : `From ${formatTime(section.from)}`);
+  const list = document.createElement('ul');
+  for (const point of section.points) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'kp-point';
+    btn.title = `Jump to ${formatTime(point.t)}`;
+    const when = document.createElement('em');
+    when.textContent = formatTime(point.t);
+    btn.append(point.text, when);
+    btn.addEventListener('click', () => seekTo(point.t));
+    li.append(btn);
+    list.append(li);
+  }
+  if (!section.points.length) {
+    const li = document.createElement('li');
+    li.className = 'kp-point';
+    li.textContent = 'Nothing stood out here.';
+    list.append(li);
+  }
+  wrap.append(head, list);
+  return wrap;
+}
+
+function renderKeypoints(sections) {
+  el.kpBody.replaceChildren(...sections.map(renderKeypointSection));
+  const count = sections.reduce((n, section) => n + section.points.length, 0);
+  el.kpFoot.hidden = count === 0;
+  setText(el.kpSub, `${count} point${count === 1 ? '' : 's'} · made on this computer, nothing is sent`);
+}
+
+async function loadKeypointCache() {
+  kp.cache ??= (await api.getLocal(KP_CACHE)) || {};
+  return kp.cache;
+}
+async function saveKeypointCache(key, sections) {
+  const cache = await loadKeypointCache();
+  cache[key] = { at: Date.now(), title: video.title, sections };
+  const keep = Object.entries(cache).sort((a, b) => b[1].at - a[1].at).slice(0, 30);
+  kp.cache = Object.fromEntries(keep);
+  await api.setLocal(KP_CACHE, kp.cache);
+}
+
+async function openKeypoints({ fresh = false } = {}) {
+  if (transcript.status !== 'ready') return;
+  if (reading.on) setReading(false);
+  el.kpCard.hidden = false;
+  setPressed(el.kpToggle, true);
+  const key = kpKey();
+  if (!fresh && kp.key === key && kp.sections) return renderKeypoints(kp.sections);
+  if (!fresh && kp.abort && kp.key === key) return; // already working on it
+  const cached = !fresh && (await loadKeypointCache())[key];
+  if (cached) {
+    Object.assign(kp, { key, sections: cached.sections });
+    return renderKeypoints(cached.sections);
+  }
+  const Summarizer = api.summarizer();
+  const lang = transcript.tracks[transcript.track]?.lang || 'en';
+  const langs = await KP.languages(Summarizer, lang);
+  if (!langs) {
+    const name = transcript.tracks[transcript.track]?.name || lang;
+    kpMessage(`Chrome’s built-in model can’t read ${name} yet. If the video has English captions, switch the transcript to English and try again.`);
+    return;
+  }
+  if (langs.state === 'downloadable' || langs.state === 'downloading') {
+    const intro = document.createElement('p');
+    intro.append('Chrome makes key points with its own AI model, ', Object.assign(document.createElement('b'), { textContent: 'on this computer' }),
+      ' — the transcript never leaves it. Chrome downloads the model once (a few GB) and keeps it for every site and extension.');
+    const start = document.createElement('button');
+    start.type = 'button';
+    start.className = 'tool-btn';
+    start.innerHTML = '<svg><use href="#i-download"/></svg>';
+    start.append(langs.state === 'downloading' ? 'Continue' : 'Download the model and start');
+    start.addEventListener('click', () => runKeypoints(key));
+    kpMessage(intro, start);
+    return;
+  }
+  runKeypoints(key);
+}
+
+async function runKeypoints(key) {
+  kp.abort?.abort();
+  const abort = new AbortController();
+  Object.assign(kp, { key, sections: null, abort });
+  const working = document.createElement('div');
+  working.className = 'kp-working';
+  const label = document.createElement('span');
+  label.textContent = 'Starting Chrome’s model…';
+  const bar = document.createElement('div');
+  bar.className = 'kp-progress';
+  const fill = document.createElement('i');
+  bar.append(fill);
+  working.append(label, bar);
+  el.kpBody.replaceChildren(working);
+  el.kpFoot.hidden = true;
+  setText(el.kpSub, 'Made on this computer · nothing is sent');
+  const done = [];
+  try {
+    const sections = await KP.run({
+      Summarizer: api.summarizer(),
+      lines: transcript.lines,
+      chapters: chapters.videoId === video.id ? chapters.list : [],
+      title: video.title,
+      lang: transcript.tracks[transcript.track]?.lang || 'en',
+      signal: abort.signal,
+      onDownload: (loaded) => {
+        label.textContent = `Downloading the model… ${Math.round(loaded * 100)}%`;
+        fill.style.width = `${Math.round(loaded * 100)}%`;
+      },
+      onSection: ({ index, total, section }) => {
+        if (kp.abort !== abort) return;
+        done.push(section);
+        label.textContent = index + 1 < total ? `Reading part ${index + 2} of ${total}…` : 'Done';
+        fill.style.width = `${Math.round(((index + 1) / total) * 100)}%`;
+        working.before(renderKeypointSection(section));
+        if (index + 1 === total) working.remove();
+      }
+    });
+    if (kp.abort !== abort) return;
+    kp.sections = sections;
+    renderKeypoints(sections);
+    saveKeypointCache(key, sections);
+  } catch (error) {
+    if (kp.abort !== abort || error?.name === 'AbortError') return;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'tool-btn';
+    retry.textContent = 'Try again';
+    retry.addEventListener('click', () => runKeypoints(key));
+    kpMessage(error?.code === 'unavailable' ? 'Chrome’s built-in model isn’t available here.'
+      : error?.name === 'NotAllowedError' ? 'Chrome needs a click to start the model — press Try again.'
+        : `Couldn’t make key points (${error?.name || 'error'}). ${done.length ? 'The parts so far are gone too; ' : ''}Try again in a moment.`, retry);
+  } finally {
+    if (kp.abort === abort) kp.abort = null;
+  }
+}
+
+function closeKeypoints() {
+  if (el.kpCard.hidden) return;
+  kp.abort?.abort();
+  kp.abort = null;
+  el.kpCard.hidden = true;
+  setPressed(el.kpToggle, false);
+}
+
+function keypointsMarkdown() {
+  const lines = [`## Key points — ${video.title}`, ''];
+  for (const section of kp.sections || []) {
+    if (section.title) lines.push(`### ${section.title}`, '');
+    for (const point of section.points) lines.push(`- [${formatTime(point.t)}](https://youtu.be/${video.id}?t=${Math.floor(point.t)}) ${point.text}`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+function saveKeypointNotes() {
+  if (!video.id || !kp.sections) return;
+  const have = new Set(notes.items.map((n) => n.text));
+  let added = 0;
+  for (const section of kp.sections) {
+    for (const point of section.points) {
+      const text = `Key point · ${point.text}`;
+      if (have.has(text)) continue;
+      notes.items.push({ id: crypto.randomUUID(), t: Math.floor(point.t), text });
+      have.add(text);
+      added += 1;
+    }
+  }
+  if (added) {
+    saveNotes();
+    renderNotes();
+  }
+  toast(added ? `${added} key point${added === 1 ? '' : 's'} added to your notes` : 'They’re already in your notes');
+}
+
+function bindKeypoints() {
+  initKeypoints();
+  el.kpToggle.addEventListener('click', () => (el.kpCard.hidden ? openKeypoints() : closeKeypoints()));
+  el.kpClose.addEventListener('click', closeKeypoints);
+  el.kpRedo.addEventListener('click', () => openKeypoints({ fresh: true }));
+  el.kpSave.addEventListener('click', saveKeypointNotes);
+  el.kpCopy.addEventListener('click', () => copyText(keypointsMarkdown(), 'Key points copied as Markdown'));
+  el.kpCard.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeKeypoints();
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Timestamped notes (stored per video in chrome.storage.local)
 // ---------------------------------------------------------------------------
-const notes = { key: null, items: [], draftTime: null, draftEnd: null, resumeAfter: false };
+const notes = { key: null, items: [], draftTime: null, draftEnd: null, resumeAfter: false, draftFrame: null };
+
+// A small picture of the video with each note (frames:<videoId> = { noteId: dataUrl }, this
+// computer only). Taken when you start typing, so it shows the moment the note is pinned to.
+const frames = { key: null, items: {} };
+function grabFrame() {
+  if (appSettings?.noteFrames === false || !api.isConnected()) return Promise.resolve(null);
+  return api.send('noteFrame').then((response) => response?.frame || null).catch(() => null);
+}
+async function keepFrame(noteId, pending, t, end) {
+  const frame = await pending;
+  const key = frames.key;
+  // Only a picture of the note's own moment (a quote saved from elsewhere in the transcript gets none).
+  if (!frame || !key || frame.t < t - 2 || frame.t > (end ?? t) + 2) return;
+  const stored = (await api.getLocal(key)) || {};
+  stored[noteId] = frame.src;
+  await api.setLocal(key, stored);
+  if (frames.key === key) {
+    frames.items = stored;
+    renderNotes();
+  }
+}
 const NOTE_PLACEHOLDER = 'Type a note… Enter saves, Shift+Enter adds a line';
 
 async function loadNotes(id) {
   notes.key = id ? `notes:${id}` : null;
-  const data = notes.key ? await api.getLocal(notes.key) : null;
+  frames.key = id ? `frames:${id}` : null;
+  const [data, stored] = notes.key ? await Promise.all([api.getLocal(notes.key), api.getLocal(frames.key)]) : [null, null];
   notes.items = data?.items || [];
+  frames.items = stored || {};
   renderNotes();
 }
 
@@ -3384,6 +3688,15 @@ function renderNotes() {
     const text = document.createElement('p');
     text.className = 'note-text';
     text.textContent = note.text;
+    if (frames.items[note.id]) {
+      const img = document.createElement('img');
+      img.className = 'note-frame';
+      img.src = frames.items[note.id];
+      img.alt = '';
+      img.title = `The video at ${formatTime(note.t)} — click to jump there`;
+      img.addEventListener('click', () => seekTo(note.t));
+      text.append(img);
+    }
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'note-del';
@@ -3435,6 +3748,7 @@ async function setPaused(value) {
 function startDraft() {
   if (notes.draftTime !== null) return;
   notes.draftTime = Math.floor(nowTime());
+  notes.draftFrame = grabFrame();
   setText(el.noteStamp, formatTime(notes.draftTime));
   if (el.noteAutoPause.checked && !clock.paused) {
     notes.resumeAfter = true;
@@ -3444,6 +3758,7 @@ function startDraft() {
 
 function endDraft() {
   notes.draftTime = null;
+  notes.draftFrame = null;
   notes.draftEnd = null;
   el.noteCompose.classList.remove('clip');
   el.noteInput.placeholder = NOTE_PLACEHOLDER;
@@ -3451,11 +3766,13 @@ function endDraft() {
   notes.resumeAfter = false;
 }
 
-function addNote(t, text, extra = {}) {
+function addNote(t, text, extra = {}, frame = grabFrame()) {
   if (!video.id) return;
-  notes.items.push({ id: crypto.randomUUID(), t: Math.floor(t), text, ...extra });
+  const note = { id: crypto.randomUUID(), t: Math.floor(t), text, ...extra };
+  notes.items.push(note);
   saveNotes();
   renderNotes();
+  keepFrame(note.id, frame, note.t, note.end);
 }
 
 const chapterTitleAt = (time) => chapters.list[chapterIndexAt(time)]?.title || '';
@@ -3526,7 +3843,7 @@ function commitNote() {
     addNote(t, text || (chapter ? `Clip · ${chapter}` : 'Clip'), { end });
     toast(`Clip saved · ${formatRange(t, end)}`);
   } else {
-    addNote(t, text);
+    addNote(t, text, {}, notes.draftFrame || grabFrame());
     toast(`Note pinned at ${formatTime(t)}`);
   }
   el.noteInput.value = '';
@@ -3781,6 +4098,7 @@ function paletteCommands() {
     () => seekTo(chapter.start), { keywords: 'go to jump' }));
   add('Transcript', 'Search the transcript', () => { showView('chapters'); setContentsMode('transcript', { focusSearch: true }); setReading(false); }, { hint: '/' });
   add('Transcript', 'Reading mode', () => { showView('chapters'); setContentsMode('transcript'); setReading(true); }, { hint: 'R', keywords: 'article read' });
+  if (!el.kpToggle.hidden) add('Transcript', 'Key points', () => { showView('chapters'); setContentsMode('transcript'); openKeypoints(); }, { hint: 'G', keywords: 'summary summarise ai gist' });
   add('Notes', 'New note', () => { showView('notes'); el.noteInput.focus(); }, { hint: 'N' });
   add('Notes', 'Share a study pack of this video', downloadStudyPack, { keywords: 'export friend file json' });
   add('Notes', 'Export this video to Anki', downloadAnki, { keywords: 'flashcards deck cards study words' });
@@ -4152,6 +4470,12 @@ function bindControls(settings) {
     copyText(momentLink(t), `Link copied · starts at ${formatTime(t)}`);
   });
 
+  el.noteFrames.checked = settings.noteFrames !== false;
+  el.noteFrames.addEventListener('change', () => {
+    settings.noteFrames = el.noteFrames.checked;
+    api.setSetting('noteFrames', settings.noteFrames);
+  });
+
   [
     [el.resumeSwitch, 'resume', 'Resume'],
     [el.channelSpeedSwitch, 'channelSpeed', 'Speed per channel'],
@@ -4182,6 +4506,7 @@ function bindControls(settings) {
   bindSmart(settings);
   bindTranscript();
   bindReading();
+  bindKeypoints();
   bindAutoChapters();
   bindPalette();
   renderGlobalKeys();
@@ -4208,6 +4533,13 @@ function bindControls(settings) {
       showView('chapters');
       setContentsMode('transcript');
       setReading(!reading.on);
+    },
+    g: () => {
+      if (el.kpToggle.hidden) return;
+      showView('chapters');
+      setContentsMode('transcript');
+      if (el.kpCard.hidden) openKeypoints();
+      else closeKeypoints();
     },
     k: togglePlay,
     ' ': togglePlay,
@@ -4262,7 +4594,7 @@ async function poll() {
       videoMemory: true, blockOn: true, blockButton: true, blockRules: [],
       blockComments: true, blockMinLength: 0, blockMaxAge: 0,
       focusSchedule: { on: false, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' },
-      hideWatched: 0, dailyGoal: 0, goalAction: 'remind'
+      hideWatched: 0, dailyGoal: 0, goalAction: 'remind', noteFrames: true
     }),
     api.connect()
   ]);

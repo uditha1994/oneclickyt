@@ -58,6 +58,7 @@
     <symbol id="i-word" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 9 5l5 14M5.8 14h6.4"/><path d="M15 9.5h5M17.5 7v13"/></symbol>
     <symbol id="i-cards" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="13" height="14" rx="2"/><path d="M8 3.5h11a2 2 0 0 1 2 2V16"/><path d="M7 12h5M7 16h3"/></symbol>
     <symbol id="i-pack" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></symbol>
     <symbol id="i-books" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="M16.6 5.2l3.6-.9 3 15.6-3.6.9z"/></symbol>
   </svg>
 
@@ -101,6 +102,7 @@
         <dt><kbd>Ctrl</kbd><kbd>K</kbd></dt><dd>Command palette: everything, by name</dd>
         <dt><kbd>/</kbd></dt><dd>Search the transcript</dd>
         <dt><kbd>R</kbd></dt><dd>Reading mode</dd>
+        <dt><kbd>G</kbd></dt><dd>Key points</dd>
         <dt>Double-click</dt><dd>Save a word from the transcript</dd>
         <dt><kbd>Shift</kbd><kbd>Click</kbd></dt><dd>Select transcript lines</dd>
         <dt><kbd>T</kbd> <kbd>I</kbd></dt><dd>Theater / mini player</dd>
@@ -470,7 +472,7 @@
             <div class="transcript-tools">
             <div class="search-box">
               <svg><use href="#i-search"/></svg>
-              <input type="search" id="transcript-search" placeholder="Search the transcript  /" aria-label="Search the transcript" autocomplete="off" spellcheck="false">
+              <input type="search" id="transcript-search" placeholder="Search transcript  /" aria-label="Search the transcript" autocomplete="off" spellcheck="false">
               <span class="hits" id="transcript-hits" aria-live="polite"></span>
               <button type="button" class="step-btn" id="hit-prev" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled><svg><use href="#i-up"/></svg></button>
               <button type="button" class="step-btn" id="hit-next" aria-label="Next match" title="Next match (Enter)" disabled><svg><use href="#i-down"/></svg></button>
@@ -479,6 +481,7 @@
             <select class="mini-select dual-select" id="transcript-dual" aria-label="Second language" title="Show a second language under each line" disabled>
               <option value="">2nd lang</option>
             </select>
+            <button type="button" class="tool-btn square" id="kp-toggle" hidden disabled aria-pressed="false" aria-label="Key points" title="Key points of this video, made on this computer by Chrome’s built-in AI (K)"><svg><use href="#i-spark"/></svg></button>
             <button type="button" class="tool-btn square" id="read-toggle" aria-pressed="false" title="Reading mode: the transcript as paragraphs (R)" aria-label="Reading mode"><svg><use href="#i-read"/></svg></button>
             </div>
             <div class="transcript-wrap">
@@ -506,6 +509,19 @@
                   <button type="button" class="tool-btn small" id="shadow-play" title="Hear your last try"><svg><use href="#i-play"/></svg>You</button>
                 </div>
                 <small class="shadow-note" id="shadow-note" hidden></small>
+              </section>
+              <section class="kp-card" id="kp-card" hidden aria-labelledby="kp-title">
+                <header class="kp-head">
+                  <svg><use href="#i-spark"/></svg>
+                  <span><b id="kp-title">Key points</b><small id="kp-sub">Made on this computer · nothing is sent</small></span>
+                  <button type="button" class="icon-btn small" id="kp-close" aria-label="Close key points" title="Back to the transcript (Esc)"><svg><use href="#i-x"/></svg></button>
+                </header>
+                <div class="kp-body" id="kp-body" aria-live="polite"></div>
+                <div class="kp-foot" id="kp-foot" hidden>
+                  <button type="button" class="tool-btn small" id="kp-save" title="Add every point to your notes at its moment"><svg><use href="#i-note"/></svg>Save as notes</button>
+                  <button type="button" class="tool-btn small" id="kp-copy"><svg><use href="#i-copy"/></svg>Copy</button>
+                  <button type="button" class="link-btn" id="kp-redo">Make again</button>
+                </div>
               </section>
               <div class="transcript-state" id="transcript-state">
                 <div class="skeleton" id="transcript-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
@@ -545,7 +561,10 @@
             <button type="button" class="note-stamp" id="note-stamp" title="This note will be pinned here">0:00</button>
             <textarea id="note-input" rows="2" placeholder="Type a note… Enter saves, Shift+Enter adds a line" aria-label="New note"></textarea>
           </div>
-          <label class="check"><input type="checkbox" id="note-autopause" checked> Pause the video while I type</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" id="note-autopause" checked> Pause while I type</label>
+            <label class="check" title="A small picture of the video goes with each note and bookmark (kept on this computer; shown in the library, review and your Obsidian vault)"><input type="checkbox" id="note-frames" checked> Save the frame</label>
+          </div>
           <ol class="note-list" id="note-list" aria-label="Saved notes"></ol>
           <p class="note-empty" id="note-empty">No notes yet. Each note is pinned to the moment you start typing — click its time to jump back.</p>
           <div class="btn-row two">
@@ -636,6 +655,7 @@
   <script src="scripts/schedule.js"></script>
   <script src="scripts/review.js"></script>
   <script src="scripts/speak.js"></script>
+  <script src="scripts/keypoints.js"></script>
   <script src="scripts/anki.js"></script>
   <script src="scripts/popup.js"></script>
 </body>

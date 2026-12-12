@@ -621,6 +621,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   const noteKeys = Object.keys(changes).filter((key) => NOTE_KEY.test(key));
   if (!noteKeys.length) return;
+  if (area === 'local') noteKeys.forEach((key) => pruneFrames(key, changes[key].newValue));
   if (area === 'local') {
     noteKeys.forEach((key) => queueLocalChange(key, changes[key]));
   } else if (area === 'sync') {
@@ -631,6 +632,18 @@ chrome.storage.onChanged.addListener((changes, area) => {
     });
   }
 });
+
+// A note's frame goes when the note does (frames:<videoId> = { noteId: dataUrl }).
+async function pruneFrames(noteKey, record) {
+  const key = `frames:${noteKey.slice('notes:'.length)}`;
+  const { [key]: stored } = await chrome.storage.local.get(key);
+  if (!stored) return;
+  const ids = new Set((record?.items || []).map((note) => note.id));
+  const kept = Object.fromEntries(Object.entries(stored).filter(([id]) => ids.has(id)));
+  if (Object.keys(kept).length === Object.keys(stored).length) return;
+  if (Object.keys(kept).length) await chrome.storage.local.set({ [key]: kept });
+  else await chrome.storage.local.remove(key);
+}
 
 // Catch up on anything missed while Chrome was closed.
 chrome.runtime.onStartup.addListener(() => {

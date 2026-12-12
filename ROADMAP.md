@@ -214,9 +214,28 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
      history; sync reads key names only to find notes.
    - The voice threshold is capped at clear-speech level, so a try that's mostly talking still times correctly.
 
+## v1.17 — built now (See it, keep it, get the gist)
+1. **A frame with each note**: when you start typing a note (or bookmark with the shortcut), a 320 px JPEG of the
+   video is kept in `frames:<videoId>` (local only, about 15 KB; `unlimitedStorage`, no warning). It shows under the note
+   in the popup and the library and on its review card. Frames from other moments (a quote saved from elsewhere in
+   the transcript) are skipped; the service worker drops a frame when its note is deleted. Off with **Save the frame**.
+2. **Obsidian vault**: the library writes a page per video into a folder you pick (File System Access; the handle stays
+   in IndexedDB): Obsidian properties, clickable times, clips, bookmarks, `![frame|240](frames/…)` under each note, and a
+   **Words** page. It updates by itself while the library is open, skips files that didn't change, keeps whatever you
+   write below the `%% OneClickYT … %%` line, leaves a page alone if that line was removed, removes untouched pages of
+   videos you emptied and frames of deleted notes. Which page is which video lives in `.oneclickyt.json` in the folder.
+   After a browser restart one click allows access again. Brave hides the folder API unless
+   `brave://flags/#file-system-access-api` is on; the dialog says so.
+3. **Key points on this computer** (`G` or ✦ in the transcript): Chrome's built-in Summarizer (Gemini Nano) reads the
+   transcript chapter by chapter (or in up to 12 even parts), writes a few key points for each, and pins each point to
+   the line it matches best, so it can be clicked. **Save as notes** and **Copy** (Markdown). The button only appears
+   where Chrome has the model; the first run offers the one-time download with progress. Points are cached for the
+   last 30 videos. Languages the model can't read fall back to English output, or say so.
+4. The transcript search hides its match arrows until you type, so the placeholder fits next to the new button.
+
 ## Next
-- **Anki frames**: the exact frame at each note's moment (needs capturing frames while the video plays, then an `.apkg`).
+- **Anki frames**: the saved frames on Anki cards (needs an `.apkg` with media, or AnkiConnect).
+- **Questions from the transcript**: Chrome's Prompt API to quiz you on a video after watching.
 
 ## Later
-- **AI summary and questions** from the transcript (needs an API key or a local model).
-- **Live sync to Notion / Obsidian** (needs their APIs or a local vault folder).
+- **Live sync to Notion** (needs its API and a token).

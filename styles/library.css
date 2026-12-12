@@ -176,6 +176,11 @@ body.is-empty .layout { display: none; }
   background: var(--surface); border: 1px solid var(--accent); outline: 0;
 }
 .note-tools { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
+.note-frame { display: block; width: 168px; margin-top: 8px; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+.note-frame img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.note-frame:hover { box-shadow: 0 0 0 2px var(--accent); }
+.review-frame { align-self: flex-start; width: min(100%, 320px); aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); }
+.review-frame[hidden] { display: none; }
 .note:hover .note-tools, .note-tools:focus-within, .note.editing .note-tools { opacity: 1; }
 .note-tools .icon-btn { width: 28px; height: 28px; font-size: 13px; }
 .note-tools .icon-btn:last-child:hover { color: var(--accent); }
@@ -431,3 +436,20 @@ body:not(.is-empty) .empty { margin-top: 0; padding-top: 40px; }
 .rhythm-note { font-size: 12.5px; }
 .badge-toggle { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--muted); cursor: pointer; }
 .badge-toggle input { accent-color: var(--accent); }
+
+/* ---------- Obsidian vault ---------- */
+.vault-btn { position: relative; }
+.vault-dot { display: none; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #16a34a; box-shadow: 0 0 0 2px var(--surface); }
+.vault-btn[data-state="on"] .vault-dot { display: block; }
+.vault-btn[data-state="paused"] .vault-dot { display: block; background: #d97706; }
+.vault-intro { font-size: 13.5px; line-height: 1.55; color: var(--muted); }
+.vault-off { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.vault-on { display: flex; flex-direction: column; gap: 12px; }
+.vault-where { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); }
+.vault-where > svg { width: 22px; height: 22px; color: var(--accent); flex-shrink: 0; }
+.vault-where span { display: flex; flex-direction: column; min-width: 0; }
+.vault-where b { font: 650 13.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vault-where small { font-size: 12px; color: var(--muted); }
+.vault-note { font-size: 12.5px; color: var(--muted); }
+.vault-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.vault-actions .btn[hidden] { display: none; }

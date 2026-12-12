@@ -26,7 +26,8 @@ if (!globalThis.__oneClickYTContent2) {
     focusSchedule: { on: false, days: [1, 2, 3, 4, 5], from: '09:00', to: '17:00' },
     hideWatched: 0, // 0 = off, 50 = half-watched or more, 90 = watched
     dailyGoal: 0, // minutes of watching a day; 0 = no goal
-    goalAction: 'remind' // 'remind' or 'pause' when the goal is reached
+    goalAction: 'remind', // 'remind' or 'pause' when the goal is reached
+    noteFrames: true // keep a small picture of the video with each note and bookmark
   };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const isShorts = () => location.pathname.startsWith('/shorts/');
@@ -604,6 +605,31 @@ if (!globalThis.__oneClickYTContent2) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     return { ok: true };
+  }
+
+  // A small picture of the current frame for a note (320 px wide JPEG, about 15 KB), or null
+  // during an ad, before the video has a picture, or when the frame can't be read.
+  function noteFrame() {
+    const video = getVideo();
+    if (!video?.videoWidth || adActive || isAdShowing()) return null;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = Math.round((320 * video.videoHeight) / video.videoWidth);
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      return { src: canvas.toDataURL('image/jpeg', 0.72), t: video.currentTime };
+    } catch {
+      return null;
+    }
+  }
+
+  // Frames live apart from notes (frames:<videoId> = { noteId: dataUrl }), on this computer only:
+  // they're too big for sync storage.
+  async function saveNoteFrame(videoId, noteId, src) {
+    const key = `frames:${videoId}`;
+    const frames = (await chrome.storage.local.get(key))[key] || {};
+    frames[noteId] = src;
+    await chrome.storage.local.set({ [key]: frames });
   }
 
   // ---- Theater mode ---------------------------------------------------------
@@ -1839,6 +1865,10 @@ if (!globalThis.__oneClickYTContent2) {
       }
     });
     showOsd(`★ Bookmarked ${formatTime(t)}`);
+    if (settings.noteFrames) {
+      const frame = noteFrame();
+      if (frame) await saveNoteFrame(id, item.id, frame.src);
+    }
     return { ok: true, badge: '★' };
   }
 
@@ -2052,6 +2082,7 @@ if (!globalThis.__oneClickYTContent2) {
       return { ok: true, repeat: video.loop };
     },
     captureFrame,
+    noteFrame: () => ({ ok: true, frame: noteFrame() }),
     setFilters: (request) => setFilters(request),
     getChapters,
     getTranscript: ({ lang, kind }) => getTranscript({ lang, kind }),
