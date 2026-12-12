@@ -30,6 +30,7 @@
     <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
     <symbol id="i-cards" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="13" height="14" rx="2"/><path d="M8 3.5h11a2 2 0 0 1 2 2V16"/><path d="M7 12h5M7 16h3"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h10l4 4v13H5z"/><path d="M14.5 3.5v4.5H19M8.5 12.5h7M8.5 16h5"/></symbol>
   </svg>
 
@@ -53,6 +54,7 @@
           <option value="count">Most notes</option>
         </select>
         <button type="button" class="btn" id="export-md" title="Every video’s notes in one Markdown file, with clickable timestamps"><svg><use href="#i-download"/></svg>Export<span class="label-long">&nbsp;Markdown</span></button>
+        <button type="button" class="btn ghost vault-btn" id="vault-open" data-state="off" aria-label="Obsidian" title="Keep every video as a page in your Obsidian vault"><svg><use href="#i-folder"/></svg><span class="label">Obsidian</span><i class="vault-dot" aria-hidden="true"></i></button>
         <button type="button" class="btn ghost" id="anki-open" aria-label="Anki" title="Notes, clips and saved words as Anki flashcards"><svg><use href="#i-cards"/></svg><span class="label">Anki</span></button>
         <button type="button" class="btn ghost" id="backup" aria-label="Backup" title="Save all notes as a JSON backup you can restore later"><svg><use href="#i-archive"/></svg><span class="label">Backup</span></button>
         <button type="button" class="btn ghost" id="restore" aria-label="Import" title="Import a backup or a friend’s study pack (.json). You can also drop the file anywhere on this page. Existing notes are kept."><svg><use href="#i-upload"/></svg><span class="label">Import</span></button>
@@ -100,6 +102,7 @@
         <span><b id="review-video-title"></b><small id="review-video-channel"></small></span>
       </a>
       <a class="time" id="review-time" target="_blank" rel="noopener"></a>
+      <img class="review-frame" id="review-frame" alt="" hidden>
       <p class="review-text" id="review-text"></p>
       <button type="button" class="btn ghost reveal-btn" id="review-reveal" hidden>Show the word <kbd>Space</kbd></button>
     </article>
@@ -141,6 +144,30 @@
     <button type="button" class="btn" id="anki-download"><svg><use href="#i-download"/></svg><span id="anki-download-text">Download 0 cards</span></button>
   </dialog>
 
+  <dialog class="review vault" id="vault" aria-labelledby="vault-title">
+    <header class="review-head">
+      <h2 id="vault-title">Obsidian vault</h2>
+      <button type="button" class="icon-btn" id="vault-close" aria-label="Close" style="margin-left:auto"><svg><use href="#i-x"/></svg></button>
+    </header>
+    <p class="vault-intro">A Markdown page for every video — notes with clickable times, clips, bookmarks and the frame saved with each — plus a page of your saved words. Kept up to date in your vault while this library is open.</p>
+    <div class="vault-off" id="vault-off">
+      <button type="button" class="btn" id="vault-connect"><svg><use href="#i-folder"/></svg>Choose your vault folder</button>
+      <p class="vault-note" id="vault-unsupported" hidden>This browser doesn’t let extensions write to a folder. In Brave, turn on <b>brave://flags/#file-system-access-api</b> and restart. Meanwhile, each video’s download button saves its page as a Markdown file.</p>
+    </div>
+    <div class="vault-on" id="vault-on" hidden>
+      <div class="vault-where"><svg><use href="#i-folder"/></svg><span><b id="vault-path">Vault/YouTube</b><small id="vault-status">Not updated yet</small></span></div>
+      <label class="anki-deck">Folder inside it <input id="vault-folder" value="YouTube" maxlength="60" spellcheck="false" autocomplete="off"><small>Leave empty to write straight into the folder you picked</small></label>
+      <label class="anki-scope"><input type="checkbox" id="vault-frames" checked> <span>Frames under their notes</span></label>
+      <label class="anki-scope"><input type="checkbox" id="vault-words" checked> <span>A <b>Words</b> page with your saved words</span></label>
+      <p class="vault-note">Write your own thoughts below the line at the end of a page: OneClickYT keeps them when it updates the rest.</p>
+      <div class="vault-actions">
+        <button type="button" class="btn" id="vault-now">Update now</button>
+        <button type="button" class="btn" id="vault-allow" hidden>Allow access again</button>
+        <button type="button" class="btn ghost" id="vault-disconnect">Disconnect</button>
+      </div>
+    </div>
+  </dialog>
+
   <div class="drop-hint" id="drop-hint" hidden><div><svg><use href="#i-pack"/></svg><b>Drop to import</b><span>A study pack or a OneClickYT backup</span></div></div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-action" hidden>Undo</button></div>
@@ -148,6 +175,7 @@
   <script src="scripts/review.js"></script>
   <script src="scripts/speak.js"></script>
   <script src="scripts/anki.js"></script>
+  <script src="scripts/vault.js"></script>
   <script src="scripts/library.js"></script>
 </body>
 </html>

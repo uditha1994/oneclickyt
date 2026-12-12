@@ -40,6 +40,7 @@ const el = {
   reviewVideoTitle: $('#review-video-title'),
   reviewVideoChannel: $('#review-video-channel'),
   reviewTime: $('#review-time'),
+  reviewFrame: $('#review-frame'),
   reviewText: $('#review-text'),
   reviewNext: $('#review-next'),
   reviewActions: $('#review-actions'),
@@ -62,7 +63,22 @@ const el = {
   ankiDeckPreview: $('#anki-deck-preview'),
   ankiPreview: $('#anki-preview'),
   ankiDownload: $('#anki-download'),
-  ankiDownloadText: $('#anki-download-text')
+  ankiDownloadText: $('#anki-download-text'),
+  vaultOpen: $('#vault-open'),
+  vault: $('#vault'),
+  vaultClose: $('#vault-close'),
+  vaultOff: $('#vault-off'),
+  vaultOn: $('#vault-on'),
+  vaultConnect: $('#vault-connect'),
+  vaultUnsupported: $('#vault-unsupported'),
+  vaultPath: $('#vault-path'),
+  vaultStatus: $('#vault-status'),
+  vaultFolder: $('#vault-folder'),
+  vaultFrames: $('#vault-frames'),
+  vaultWords: $('#vault-words'),
+  vaultNow: $('#vault-now'),
+  vaultAllow: $('#vault-allow'),
+  vaultDisconnect: $('#vault-disconnect')
 };
 
 const NOTE_KEY = /^notes:([\w-]{6,20})$/;
@@ -83,7 +99,7 @@ function createExtensionStore() {
     set: (values) => chrome.storage.local.set(values),
     remove: (keys) => chrome.storage.local.remove(keys),
     onChange: (listener) => chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && Object.keys(changes).some((key) => NOTE_KEY.test(key) || key === 'vocab' || key === 'speech')) listener();
+      if (area === 'local' && Object.keys(changes).some((key) => NOTE_KEY.test(key) || key.startsWith('frames:') || key === 'vocab' || key === 'speech')) listener();
     }),
     getSync: async () => {
       const [{ syncNotes = false }, { syncStatus = null }] = await Promise.all([
@@ -150,6 +166,19 @@ function createPreviewStore() {
       ]
     }
   };
+  // Sample frames: a gradient with the time on it.
+  const frame = (t, from, to) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320; canvas.height = 180;
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createLinearGradient(0, 0, 320, 180);
+    gradient.addColorStop(0, from); gradient.addColorStop(1, to);
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, 320, 180);
+    ctx.fillStyle = '#fff'; ctx.font = '700 26px system-ui'; ctx.fillText(formatTime(t), 18, 160);
+    return canvas.toDataURL('image/jpeg', 0.72);
+  };
+  data['frames:prev1ew'] = { a1: frame(74, '#1d2b53', '#7e2553'), a2: frame(251, '#065f46', '#1d4ed8'), a5: frame(330, '#7c2d12', '#e3262c') };
+  data['frames:aircAruvnKk'] = { b2: frame(512, '#312e81', '#0ea5e9') };
   const listeners = [];
   const syncListeners = [];
   let badgeOn = true;
@@ -169,7 +198,7 @@ function createPreviewStore() {
     setSync: async (on) => { syncOn = on; syncListeners.forEach((listener) => listener()); },
     onSyncChange: (listener) => syncListeners.push(listener),
     commands: async () => [{ name: 'add-bookmark', shortcut: '⌥⇧B' }],
-    version: '1.16.0'
+    version: '1.17.0'
   };
 }
 
@@ -181,12 +210,14 @@ let editing = null; // note id being edited; re-renders wait while it's open
 let filter = 'all'; // all | bookmarks | clips | words
 let vocab = []; // saved words: { id, word, sentence, alt, lang, videoId, title, t, meaning, addedAt }
 let speechLines = []; // practised lines: { id, videoId, title, t, end, text, lang, tries, best, saved, ... }
+let frames = {}; // { videoId: { noteId: dataUrl } } — the picture saved with each note
 let refreshPending = false;
 
 async function load() {
   const all = await store.getAll();
   vocab = all.vocab?.items || [];
   speechLines = Array.isArray(all.speech?.items) ? all.speech.items : [];
+  frames = Object.fromEntries(Object.entries(all).filter(([key]) => key.startsWith('frames:')).map(([key, value]) => [key.slice(7), value || {}]));
   videos = Object.entries(all)
     .filter(([key, value]) => NOTE_KEY.test(key) && Array.isArray(value?.items) && value.items.length)
     .map(([key, value]) => ({
@@ -198,6 +229,7 @@ async function load() {
       items: [...value.items].sort((a, b) => a.t - b.t)
     }));
   render();
+  scheduleVault();
 }
 
 // Keep only known fields, so nothing unexpected is stored or restored.
@@ -470,6 +502,22 @@ function renderNote(video, note, pattern) {
   text.className = 'text';
   highlight(text, note.text, pattern);
   text.addEventListener('dblclick', () => startEdit(video, note, li, text));
+  const frame = frames[video.id]?.[note.id];
+  if (frame) {
+    const link = document.createElement('a');
+    link.className = 'note-frame';
+    link.href = watchUrl(video.id, note.t);
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.title = `The video at ${formatTime(note.t)}`;
+    const img = document.createElement('img');
+    img.src = frame;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    link.append(img);
+    text.append(link);
+  }
 
   const tools = document.createElement('div');
   tools.className = 'note-tools';
@@ -998,14 +1046,23 @@ function showReviewCard() {
   el.reviewVideoChannel.textContent = record.author || '';
   el.reviewTime.href = watchUrl(videoId, note.t);
   el.reviewTime.replaceChildren(...(note.end ? [icon('loop')] : note.bookmark ? [icon('star')] : []), timeLabel(note));
+  showReviewFrame(frames[videoId]?.[note.id]);
   renderReviewText(note, false);
   const days = OneClickReview.nextInterval(reviewSession.state[item.key]);
   el.reviewNext.textContent = `in ${plural(days, 'day')}`;
   el.grades.find((b) => b.dataset.grade === 'good')?.focus();
 }
 
+// The picture saved with a note, as a memory cue on its review card.
+function showReviewFrame(src) {
+  el.reviewFrame.hidden = !src;
+  if (src) el.reviewFrame.src = src;
+  else el.reviewFrame.removeAttribute('src');
+}
+
 // A line to say again: read it out loud, then open the moment to hear the speaker.
 function showLineCard(item) {
+  showReviewFrame(null);
   const { line } = item;
   el.reviewVideo.href = watchUrl(line.videoId);
   el.reviewThumb.src = `https://i.ytimg.com/vi/${line.videoId}/mqdefault.jpg`;
@@ -1030,6 +1087,7 @@ function showLineCard(item) {
 // A saved word: the word first; Space shows its meaning, sentence and translation.
 function showWordCard(item, reveal = false) {
   const { word } = item;
+  showReviewFrame(null);
   el.reviewVideo.href = watchUrl(word.videoId);
   el.reviewThumb.src = `https://i.ytimg.com/vi/${word.videoId}/mqdefault.jpg`;
   el.reviewVideoTitle.textContent = word.title || 'Saved word';
@@ -1377,6 +1435,152 @@ async function bindBadgeToggle() {
 }
 
 // ---------------------------------------------------------------------------
+// Obsidian vault (scripts/vault.js): pages kept up to date while the library is open
+// ---------------------------------------------------------------------------
+const vaultState = { status: null, timer: null, running: false, again: false, last: null };
+const VAULT_PREFS = 'oneclickyt-vault';
+function vaultPrefs() {
+  const base = { folder: 'YouTube', frames: true, words: true, last: null };
+  try { return { ...base, ...JSON.parse(localStorage.getItem(VAULT_PREFS) || '{}') }; } catch { return base; }
+}
+function saveVaultPrefs(change) {
+  try { localStorage.setItem(VAULT_PREFS, JSON.stringify({ ...vaultPrefs(), ...change })); } catch { /* storage blocked */ }
+}
+// The preview has no real folder: it writes to the browser's private file system instead.
+const vaultPreview = !globalThis.chrome?.storage?.local;
+const vaultSupported = () => vaultPreview ? !!navigator.storage?.getDirectory : OneClickVault.supported();
+
+async function refreshVault() {
+  vaultState.status = await OneClickVault.status().catch(() => null);
+  renderVault();
+}
+
+function renderVault() {
+  const { status } = vaultState;
+  const prefs = vaultPrefs();
+  const state = !status ? 'off' : status.permission === 'granted' ? 'on' : 'paused';
+  el.vaultOpen.dataset.state = state;
+  el.vaultOpen.title = state === 'off' ? 'Keep every video as a page in your Obsidian vault'
+    : state === 'paused' ? `Obsidian: ${status.name} — click to allow access again` : `Obsidian: updating ${status.name}${prefs.folder ? `/${prefs.folder}` : ''}`;
+  el.vaultOff.hidden = !!status;
+  el.vaultOn.hidden = !status;
+  el.vaultConnect.disabled = !vaultSupported();
+  el.vaultUnsupported.hidden = vaultSupported();
+  if (!status) return;
+  el.vaultPath.textContent = `${status.name}${prefs.folder ? `/${prefs.folder}` : ''}`;
+  el.vaultAllow.hidden = state !== 'paused';
+  el.vaultNow.hidden = state === 'paused';
+  const last = vaultState.last || prefs.last;
+  el.vaultStatus.textContent = state === 'paused' ? 'Paused — Chrome asks once after a restart'
+    : vaultState.running ? 'Updating…'
+      : last?.error ? `Couldn’t write: ${last.error}`
+        : last?.at ? `${plural(last.pages, 'page')}${last.frames ? ` · ${plural(last.frames, 'new frame')}` : ''}${last.skipped?.length ? ` · ${last.skipped.length} left alone (line removed)` : ''} · ${relativeTime(last.at)}`
+          : 'Not updated yet';
+}
+
+function scheduleVault(delay = 1500) {
+  if (vaultState.status?.permission !== 'granted') return;
+  clearTimeout(vaultState.timer);
+  vaultState.timer = setTimeout(() => writeVault({ quiet: true }), delay);
+}
+
+async function writeVault({ quiet = false } = {}) {
+  if (vaultState.running) {
+    vaultState.again = true;
+    return;
+  }
+  const prefs = vaultPrefs();
+  vaultState.running = true;
+  renderVault();
+  try {
+    const result = await OneClickVault.write({
+      videos, words: vocab, frames, folder: prefs.folder.trim(), withFrames: prefs.frames, withWords: prefs.words
+    });
+    vaultState.last = { at: Date.now(), ...result };
+    saveVaultPrefs({ last: vaultState.last });
+    if (!quiet) {
+      toast(result.written || result.frames
+        ? `Vault updated · ${plural(result.written, 'page')} written${result.frames ? `, ${plural(result.frames, 'frame')}` : ''}`
+        : 'Vault already up to date');
+    }
+  } catch (error) {
+    if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
+      await refreshVault();
+    } else {
+      vaultState.last = { at: Date.now(), error: error?.message || 'unknown error' };
+      if (!quiet) toast('Couldn’t write to the vault folder');
+    }
+  } finally {
+    vaultState.running = false;
+    renderVault();
+    if (vaultState.again) {
+      vaultState.again = false;
+      scheduleVault(300);
+    }
+  }
+}
+
+async function connectVault() {
+  try {
+    await OneClickVault.connect(vaultPreview ? await navigator.storage.getDirectory() : undefined);
+  } catch (error) {
+    if (error?.name !== 'AbortError') toast('Couldn’t open that folder');
+    return;
+  }
+  vaultState.last = null;
+  saveVaultPrefs({ last: null });
+  await refreshVault();
+  await writeVault();
+}
+
+async function allowVault() {
+  if (await OneClickVault.allow().catch(() => false)) {
+    await refreshVault();
+    await writeVault();
+  } else {
+    toast('Access not allowed — the vault stays paused');
+  }
+}
+
+function bindVault() {
+  const prefs = vaultPrefs();
+  el.vaultFolder.value = prefs.folder;
+  el.vaultFrames.checked = prefs.frames;
+  el.vaultWords.checked = prefs.words;
+  el.vaultOpen.addEventListener('click', async () => {
+    // Paused after a restart: this click is enough to ask again.
+    if (vaultState.status?.permission === 'prompt') return allowVault();
+    renderVault();
+    el.vault.showModal();
+  });
+  el.vaultClose.addEventListener('click', () => el.vault.close());
+  el.vaultConnect.addEventListener('click', connectVault);
+  el.vaultAllow.addEventListener('click', allowVault);
+  el.vaultNow.addEventListener('click', () => writeVault());
+  el.vaultDisconnect.addEventListener('click', async () => {
+    await OneClickVault.disconnect();
+    saveVaultPrefs({ last: null });
+    vaultState.last = null;
+    await refreshVault();
+    toast('Disconnected — the pages stay in your vault');
+  });
+  el.vaultFolder.addEventListener('change', () => {
+    saveVaultPrefs({ folder: el.vaultFolder.value.replace(/[\\:*?"<>|]+/g, ' ').replace(/^\/+|\/+$/g, '').trim() });
+    el.vaultFolder.value = vaultPrefs().folder;
+    renderVault();
+    scheduleVault(200);
+  });
+  el.vaultFrames.addEventListener('change', () => { saveVaultPrefs({ frames: el.vaultFrames.checked }); scheduleVault(200); });
+  el.vaultWords.addEventListener('change', () => { saveVaultPrefs({ words: el.vaultWords.checked }); scheduleVault(200); });
+  refreshVault().then(() => {
+    if (vaultState.status?.permission === 'prompt') {
+      toast(`Obsidian vault paused — allow ${vaultState.status.name} again`, { action: 'Allow', onAction: allowVault });
+    }
+    scheduleVault(300);
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Sync across computers (chrome.storage.sync, done by the service worker)
 // ---------------------------------------------------------------------------
 const SYNC_LABELS = {
@@ -1483,6 +1687,7 @@ async function toggleSync() {
   });
   refreshReviewButton().then(() => { if (location.hash === '#review') openReview(); });
   bindBadgeToggle();
+  bindVault();
   store.onSyncChange(renderSync);
   renderSync();
   el.exportMd.addEventListener('click', exportMarkdown);

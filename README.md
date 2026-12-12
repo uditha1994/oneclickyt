@@ -54,6 +54,9 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
   and press **Save quote** to keep them as a note with their exact time range
 - **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
   `Shift`+click a second line to select a whole passage, then save it as one clip or copy it
+- **Key points** (`G`, or ✦ next to Reading mode): Chrome's built-in AI summarises the video chapter by chapter on your
+  computer — nothing is sent. Click a point to jump to it, or save them all as notes. Shown only where Chrome has its
+  on-device model (Chrome 138+ on supported hardware); the first time it offers the one-time download
 - **Export**: copy the transcript, or save it as Markdown with clickable timestamps; any caption language the video has
 - **Playlist planner** (Contents → Playlist, or the popup on a playlist page): total length, what's left (minus what
   you've already watched), how long that takes at your speed, and how much to watch each day to finish by a date.
@@ -62,6 +65,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 ### 📝 Notes
 - Each note is pinned to the moment you **start typing**, and the video can pause while you type
 - Click a note's time to jump back; notes are saved per video on your device
+- **A frame with each note**: a small picture of the video at the note's moment, shown under the note, in the library
+  and on its review card (kept on this computer only; turn off with **Save the frame**)
 - Export as **Markdown** (copy or download .md) with clickable `youtu.be/…?t=` links, ready for Notion, Obsidian or Docs
 - **Export a whole video as one page**: notes, clips (with play-only-this-clip links), chapters and the transcript in a
   single Markdown file. The Obsidian format adds properties and a collapsible transcript; the plain format is ready for
@@ -81,6 +86,9 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
   toolbar icon shows how many cards are due today (turn it off at the end of a review)
 - **Notes library**: every note from every video on one page. Search across all of them, edit in place, filter to
   bookmarks or clips, export everything as one Markdown file, and back up / restore your notes as JSON
+- **Obsidian vault** (library → Obsidian): pick a folder in your vault and every video gets its own page — properties,
+  clickable times, clips, bookmarks, frames — plus a Words page, kept up to date while the library is open. Write your
+  own thoughts below the line at the end of a page and they stay. (Brave: turn on `brave://flags/#file-system-access-api`.)
 - **Sync** (opt-in, from the library): notes and saved words follow you to other computers signed in to the same
   Chrome profile. Changes from two computers are merged, never overwritten. Chrome allows 8 KB per video and about
   100 KB in total; videos that don't fit stay on the computer they were written on. Words get up to about half of that
@@ -148,6 +156,7 @@ keyboard this way, in the popup and in the side panel.
 | `Ctrl`/`⌘`+`K` | Command palette |
 | `/` | Search the transcript |
 | `R` | Reading mode |
+| `G` | Key points (where Chrome has its built-in AI) |
 | `Shift`+click | Select transcript lines |
 | `T` / `I` | Theater mode / mini player |
 
@@ -200,6 +209,8 @@ scripts/background.js  Service worker: menus, SponsorBlock lookups, global short
 scripts/schedule.js    Focus schedule logic, shared by the content script and the popup
 scripts/review.js      Spaced review schedule, Quiz me word, review calendar and streak (library, popup, worker)
 scripts/speak.js       Speaking check: microphone, recognition, word scoring and voice timing (popup and library)
+scripts/keypoints.js   Key points with Chrome's built-in Summarizer: sections, parsing, pinning points to lines
+scripts/vault.js       Obsidian vault pages: Markdown, frames, keeping your own text, the folder handle
 scripts/anki.js        Anki export (tab-separated, with Anki's file headers), shared by the library and the popup
 mic.html, scripts/mic.js  One-time microphone permission page for the speaking check
 ```

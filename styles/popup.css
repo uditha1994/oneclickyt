@@ -508,6 +508,12 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 }
 .note-time:hover { background: var(--accent-soft); }
 .note-text { font-size: 12.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-frame {
+  display: block; width: 112px; aspect-ratio: 16 / 9; margin-top: 6px; object-fit: cover;
+  border-radius: 6px; cursor: pointer; box-shadow: 0 0 0 1px var(--line);
+}
+.note-frame:hover { box-shadow: 0 0 0 2px var(--accent); }
+.check-row { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .note-del {
   display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px;
   font-size: 12px; color: var(--faint); opacity: 0; transition: opacity .15s, color .15s;
@@ -1016,3 +1022,35 @@ svg { width: 1em; height: 1em; flex-shrink: 0; }
 .tool-btn.small { height: 26px; padding: 0 9px; font-size: 11px; gap: 4px; }
 .shadow-note { font-size: 11px; line-height: 1.4; color: var(--muted); }
 .transcript-wrap:has(.shadow-card:not([hidden])) .transcript-list { padding-bottom: 150px; }
+
+/* ---------- Key points (Chrome's built-in AI) ---------- */
+.kp-card {
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--surface); animation: shadow-in .22s var(--ease) both;
+}
+.kp-head { display: flex; align-items: center; gap: 10px; }
+.kp-head > svg { width: 18px; height: 18px; color: var(--accent); flex-shrink: 0; }
+.kp-head span { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.kp-head b { font-size: 13px; }
+.kp-head small { font-size: 10.5px; color: var(--muted); }
+.kp-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 10px; }
+.kp-section h3 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.kp-section h3 button { font: 700 10.5px var(--mono); color: var(--accent); }
+.kp-section ul { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.kp-point {
+  display: grid; grid-template-columns: 1fr auto; gap: 8px; width: 100%; padding: 5px 6px; border-radius: 7px;
+  text-align: left; font-size: 12.5px; line-height: 1.4; color: var(--text);
+}
+.kp-point:hover { background: var(--surface-2); }
+.kp-point em { font: 600 10px var(--mono); font-style: normal; color: var(--faint); padding-top: 2px; }
+.kp-point:hover em { color: var(--accent); }
+.kp-msg { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.kp-msg b { color: var(--text); }
+.kp-progress { height: 4px; width: 100%; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.kp-progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-hot)); transition: width .3s var(--ease); }
+.kp-working { display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.kp-foot { display: flex; align-items: center; gap: 6px; }
+.kp-foot .link-btn { margin-left: auto; }
+/* Match arrows only once there's something to step through (keeps room for the placeholder). */
+.search-box:has(#transcript-search:placeholder-shown) .step-btn { display: none; }
