@@ -350,7 +350,12 @@ body:not(.is-empty) .empty { margin-top: 0; padding-top: 40px; }
 .anki-steps b { color: var(--text); font-weight: 650; }
 .anki { max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
 .anki-part small { text-wrap: pretty; }
-.anki #anki-download { align-self: stretch; height: 42px; font-size: 14px; }
+.anki-buttons { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.anki-buttons .btn { height: 42px; font-size: 14px; }
+.anki-status { padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.5; background: var(--surface-2); }
+.anki-status[data-tone="error"] { color: var(--accent); }
+.anki-status[data-tone="ok"] { color: #16a34a; }
+.anki-status a { color: inherit; font-weight: 650; }
 
 /* ---------- Toast ---------- */
 .toast {
@@ -453,3 +458,9 @@ body:not(.is-empty) .empty { margin-top: 0; padding-top: 40px; }
 .vault-note { font-size: 12.5px; color: var(--muted); }
 .vault-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .vault-actions .btn[hidden] { display: none; }
+
+/* ---------- Notion ---------- */
+#notion-off .anki-deck { align-self: stretch; grid-template-columns: 128px minmax(0, 1fr); }
+#notion-off .anki-steps { margin: 0; }
+#notion-off .anki-status { align-self: stretch; }
+#notion-view { text-decoration: none; }

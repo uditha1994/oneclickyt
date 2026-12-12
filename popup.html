@@ -103,6 +103,7 @@
         <dt><kbd>/</kbd></dt><dd>Search the transcript</dd>
         <dt><kbd>R</kbd></dt><dd>Reading mode</dd>
         <dt><kbd>G</kbd></dt><dd>Key points</dd>
+        <dt><kbd>Q</kbd></dt><dd>Quiz me on this video</dd>
         <dt>Double-click</dt><dd>Save a word from the transcript</dd>
         <dt><kbd>Shift</kbd><kbd>Click</kbd></dt><dd>Select transcript lines</dd>
         <dt><kbd>T</kbd> <kbd>I</kbd></dt><dd>Theater / mini player</dd>
@@ -481,7 +482,7 @@
             <select class="mini-select dual-select" id="transcript-dual" aria-label="Second language" title="Show a second language under each line" disabled>
               <option value="">2nd lang</option>
             </select>
-            <button type="button" class="tool-btn square" id="kp-toggle" hidden disabled aria-pressed="false" aria-label="Key points" title="Key points of this video, made on this computer by Chrome’s built-in AI (K)"><svg><use href="#i-spark"/></svg></button>
+            <button type="button" class="tool-btn square" id="kp-toggle" hidden disabled aria-pressed="false" aria-label="Key points" title="Key points and a quiz, made on this computer by Chrome’s built-in AI (G, Q)"><svg><use href="#i-spark"/></svg></button>
             <button type="button" class="tool-btn square" id="read-toggle" aria-pressed="false" title="Reading mode: the transcript as paragraphs (R)" aria-label="Reading mode"><svg><use href="#i-read"/></svg></button>
             </div>
             <div class="transcript-wrap">
@@ -510,17 +511,28 @@
                 </div>
                 <small class="shadow-note" id="shadow-note" hidden></small>
               </section>
-              <section class="kp-card" id="kp-card" hidden aria-labelledby="kp-title">
+              <section class="kp-card" id="kp-card" hidden aria-label="Key points and quiz">
                 <header class="kp-head">
                   <svg><use href="#i-spark"/></svg>
-                  <span><b id="kp-title">Key points</b><small id="kp-sub">Made on this computer · nothing is sent</small></span>
-                  <button type="button" class="icon-btn small" id="kp-close" aria-label="Close key points" title="Back to the transcript (Esc)"><svg><use href="#i-x"/></svg></button>
+                  <span>
+                    <span class="seg kp-tabs" role="group" aria-label="Show">
+                      <button type="button" class="seg-btn" id="kp-tab-points" aria-pressed="true" title="Key points (G)">Key points</button>
+                      <button type="button" class="seg-btn" id="kp-tab-quiz" aria-pressed="false" title="Quiz me on this video (Q)">Quiz</button>
+                    </span>
+                    <small id="kp-sub">Made on this computer · nothing is sent</small>
+                  </span>
+                  <button type="button" class="icon-btn small" id="kp-close" aria-label="Close" title="Back to the transcript (Esc)"><svg><use href="#i-x"/></svg></button>
                 </header>
-                <div class="kp-body" id="kp-body" aria-live="polite"></div>
-                <div class="kp-foot" id="kp-foot" hidden>
-                  <button type="button" class="tool-btn small" id="kp-save" title="Add every point to your notes at its moment"><svg><use href="#i-note"/></svg>Save as notes</button>
-                  <button type="button" class="tool-btn small" id="kp-copy"><svg><use href="#i-copy"/></svg>Copy</button>
-                  <button type="button" class="link-btn" id="kp-redo">Make again</button>
+                <div class="kp-panel" id="kp-points">
+                  <div class="kp-body" id="kp-body" aria-live="polite"></div>
+                  <div class="kp-foot" id="kp-foot" hidden>
+                    <button type="button" class="tool-btn small" id="kp-save" title="Add every point to your notes at its moment"><svg><use href="#i-note"/></svg>Save as notes</button>
+                    <button type="button" class="tool-btn small" id="kp-copy"><svg><use href="#i-copy"/></svg>Copy</button>
+                    <button type="button" class="link-btn" id="kp-redo">Make again</button>
+                  </div>
+                </div>
+                <div class="kp-panel" id="kp-quiz" hidden>
+                  <div class="kp-body" id="quiz-body" aria-live="polite"></div>
                 </div>
               </section>
               <div class="transcript-state" id="transcript-state">
@@ -656,6 +668,7 @@
   <script src="scripts/review.js"></script>
   <script src="scripts/speak.js"></script>
   <script src="scripts/keypoints.js"></script>
+  <script src="scripts/quiz.js"></script>
   <script src="scripts/anki.js"></script>
   <script src="scripts/popup.js"></script>
 </body>

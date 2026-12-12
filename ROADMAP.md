@@ -233,9 +233,25 @@ SponsorBlock), plus notes on how YouTube's player and caption data can be reache
    last 30 videos. Languages the model can't read fall back to English output, or say so.
 4. The transcript search hides its match arrows until you type, so the placeholder fits next to the new button.
 
-## Next
-- **Anki frames**: the saved frames on Anki cards (needs an `.apkg` with media, or AnkiConnect).
-- **Questions from the transcript**: Chrome's Prompt API to quiz you on a video after watching.
+## v1.18 — built now (Anki frames, a quiz, Notion)
+1. **Send to Anki** through AnkiConnect (`scripts/ankiconnect.js`): asks Anki's permission, picks a two-field note
+   type ("Basic" first), makes the decks, stores each note's frame as a media file (`oneclickyt-<video>-<note>.jpg`,
+   skipped when Anki has it) and shows it on the back, adds new cards in batches of 50 and updates changed ones — found
+   again by an `ocyt::id::<guid>` tag. Unchanged cards aren't touched. The text file stays for Anki without the add-on.
+2. **Quiz me** (`scripts/quiz.js`, popup `Q`): Chrome's Prompt API writes one multiple-choice question per part of the
+   video (5 parts spread over it) with a JSON schema; answers are checked (four different choices, one right), a bad
+   one gets one more try, choices are shuffled, and each question is pinned to the line it's about. Questions stream in
+   while you answer the first. Keys `1`–`4` and Enter; misses show why and a jump to the moment; **Save misses** adds
+   them as notes for spaced review. Cached for the last 30 videos; **Retry** reshuffles, **New quiz** writes new ones.
+   Shares a card with Key points (tabs); each tab only shows where its model is available.
+3. **Notion** (`scripts/notion.js`, library dialog, service worker): your own integration secret (local only) and a
+   page link; makes a *YouTube notes* database there (Name, Channel, Link, Notes, Updated) and a page per video with
+   the thumbnail as cover. A kept callout tops each page; below it OneClickYT's blocks (notes, ★ bookmarks, clips with
+   play links) and a divider are replaced on change, so your own text below the line stays. Runs a few seconds after
+   any note change, even with the library closed; one run at a time; waits out Notion's rate limit; recreates pages
+   deleted in Notion; trashes pages of emptied videos only if you didn't write in them. Disconnecting forgets the
+   secret but remembers the database, so connecting the same page again reuses it.
+4. Optional host permissions for `127.0.0.1:8765` (AnkiConnect) and `api.notion.com`, asked on first use.
 
-## Later
-- **Live sync to Notion** (needs its API and a token).
+## Next
+- Ideas welcome — the roadmap's list is done.

@@ -137,6 +137,11 @@ const el = {
   kpSave: $('#kp-save'),
   kpCopy: $('#kp-copy'),
   kpRedo: $('#kp-redo'),
+  kpTabPoints: $('#kp-tab-points'),
+  kpTabQuiz: $('#kp-tab-quiz'),
+  kpPoints: $('#kp-points'),
+  kpQuiz: $('#kp-quiz'),
+  quizBody: $('#quiz-body'),
   transcriptDual: $('#transcript-dual'),
   autoChapters: $('#auto-chapters'),
   autoChaptersNote: $('#auto-chapters-note'),
@@ -377,6 +382,7 @@ function createExtensionApi() {
     },
     fakeSpeech: false,
     summarizer: () => globalThis.Summarizer,
+    languageModel: () => globalThis.LanguageModel,
     // Side panel: follow tab switches and navigations in this window.
     onTabChange(listener) {
       chrome.tabs.onActivated.addListener(listener);
@@ -612,6 +618,7 @@ function createPreviewApi() {
     openMicSetup: () => window.open('mic.html', '_blank'),
     fakeSpeech: true,
     summarizer: () => previewSummarizer,
+    languageModel: () => previewLanguageModel,
     getCommands: async () => [
       { name: '_execute_action', description: '', shortcut: '⌥⇧Y' },
       { name: 'toggle-play', description: 'Play / pause the YouTube video', shortcut: '⌥⇧K' },
@@ -624,7 +631,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.17.0'
+    version: '1.18.0'
   };
 }
 
@@ -3370,7 +3377,7 @@ async function copyText(text, message) {
 // (scripts/keypoints.js). Each point links to its moment and can be saved as a note.
 // ---------------------------------------------------------------------------
 const KP = globalThis.OneClickKeyPoints;
-const kp = { key: '', sections: null, abort: null, cache: null };
+const kp = { key: '', sections: null, abort: null, cache: null, mode: 'points', sub: {}, can: { points: false, quiz: false } };
 const KP_CACHE = 'keypoints'; // { "<videoId>|<lang>": { at, title, sections } }, the last 30 videos
 const kpKey = () => `${video.id}|${transcript.tracks[transcript.track]?.lang || ''}|${transcript.tracks[transcript.track]?.kind || ''}`;
 
@@ -3403,12 +3410,39 @@ const previewSummarizer = (() => {
   };
 })();
 
-// Show the button only where Chrome can run the model at all.
+// Show the button only where Chrome can run a model at all; each tab only where its model can.
 async function initKeypoints() {
   const Summarizer = api.summarizer();
   let state = 'unavailable';
   try { state = Summarizer?.availability ? await Summarizer.availability(KP.OPTIONS) : 'unavailable'; } catch { /* old API */ }
-  el.kpToggle.hidden = state === 'unavailable';
+  kp.can.points = state !== 'unavailable';
+  kp.can.quiz = !!(await QZ.languages(api.languageModel(), 'en'));
+  el.kpTabPoints.hidden = !kp.can.points;
+  el.kpTabQuiz.hidden = !kp.can.quiz;
+  el.kpToggle.hidden = !kp.can.points && !kp.can.quiz;
+  if (!kp.can.points) kp.mode = 'quiz';
+}
+
+// The line under the tabs belongs to whichever tab is showing.
+function setSub(mode, text) {
+  kp.sub[mode] = text;
+  if (kp.mode === mode) setText(el.kpSub, text);
+}
+
+function setCardMode(mode) {
+  kp.mode = mode;
+  el.kpPoints.hidden = mode !== 'points';
+  el.kpQuiz.hidden = mode !== 'quiz';
+  setPressed(el.kpTabPoints, mode === 'points');
+  setPressed(el.kpTabQuiz, mode === 'quiz');
+  setText(el.kpSub, kp.sub[mode] || 'Made on this computer · nothing is sent');
+}
+
+function showCard(mode) {
+  if (reading.on) setReading(false);
+  el.kpCard.hidden = false;
+  setPressed(el.kpToggle, true);
+  setCardMode(mode);
 }
 
 function kpMessage(...parts) {
@@ -3458,7 +3492,7 @@ function renderKeypoints(sections) {
   el.kpBody.replaceChildren(...sections.map(renderKeypointSection));
   const count = sections.reduce((n, section) => n + section.points.length, 0);
   el.kpFoot.hidden = count === 0;
-  setText(el.kpSub, `${count} point${count === 1 ? '' : 's'} · made on this computer, nothing is sent`);
+  setSub('points', `${count} point${count === 1 ? '' : 's'} · made on this computer, nothing is sent`);
 }
 
 async function loadKeypointCache() {
@@ -3475,9 +3509,8 @@ async function saveKeypointCache(key, sections) {
 
 async function openKeypoints({ fresh = false } = {}) {
   if (transcript.status !== 'ready') return;
-  if (reading.on) setReading(false);
-  el.kpCard.hidden = false;
-  setPressed(el.kpToggle, true);
+  if (!kp.can.points) return openQuiz();
+  showCard('points');
   const key = kpKey();
   if (!fresh && kp.key === key && kp.sections) return renderKeypoints(kp.sections);
   if (!fresh && kp.abort && kp.key === key) return; // already working on it
@@ -3525,7 +3558,7 @@ async function runKeypoints(key) {
   working.append(label, bar);
   el.kpBody.replaceChildren(working);
   el.kpFoot.hidden = true;
-  setText(el.kpSub, 'Made on this computer · nothing is sent');
+  setSub('points', 'Made on this computer · nothing is sent');
   const done = [];
   try {
     const sections = await KP.run({
@@ -3571,9 +3604,19 @@ function closeKeypoints() {
   if (el.kpCard.hidden) return;
   kp.abort?.abort();
   kp.abort = null;
+  if (quiz.generating) {
+    // Stopped half-way: what was written stays, the rest can be written next time.
+    quiz.abort?.abort();
+    quiz.abort = null;
+    quiz.generating = false;
+    if (!quiz.questions.length) quiz.key = '';
+    else quiz.total = quiz.questions.length;
+  }
   el.kpCard.hidden = true;
   setPressed(el.kpToggle, false);
 }
+
+const openCard = (mode = kp.mode) => (mode === 'quiz' && kp.can.quiz ? openQuiz() : openKeypoints());
 
 function keypointsMarkdown() {
   const lines = [`## Key points — ${video.title}`, ''];
@@ -3607,7 +3650,9 @@ function saveKeypointNotes() {
 
 function bindKeypoints() {
   initKeypoints();
-  el.kpToggle.addEventListener('click', () => (el.kpCard.hidden ? openKeypoints() : closeKeypoints()));
+  el.kpToggle.addEventListener('click', () => (el.kpCard.hidden ? openCard() : closeKeypoints()));
+  el.kpTabPoints.addEventListener('click', () => openKeypoints());
+  el.kpTabQuiz.addEventListener('click', () => openQuiz());
   el.kpClose.addEventListener('click', closeKeypoints);
   el.kpRedo.addEventListener('click', () => openKeypoints({ fresh: true }));
   el.kpSave.addEventListener('click', saveKeypointNotes);
@@ -3617,8 +3662,388 @@ function bindKeypoints() {
       event.preventDefault();
       event.stopPropagation();
       closeKeypoints();
+      return;
+    }
+    if (kp.mode === 'quiz' && quizKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
     }
   });
+}
+
+// ---------------------------------------------------------------------------
+// Quiz: Chrome's built-in model writes multiple-choice questions about the video on this
+// computer (scripts/quiz.js). One at a time; a wrong answer can jump to the moment that explains it.
+// ---------------------------------------------------------------------------
+const QZ = globalThis.OneClickQuiz;
+const QUIZ_CACHE = 'quizzes'; // { "<videoId>|<lang>|<kind>": { at, title, questions } }, the last 30 videos
+const QUIZ_SIZE = 5;
+const quiz = { key: '', questions: [], answers: [], index: 0, total: QUIZ_SIZE, generating: false, abort: null, cache: null, failed: '', progress: '', loaded: 1 };
+
+// The preview has no model: a stand-in that writes "which of these does it say" questions.
+const previewLanguageModel = (() => {
+  let downloaded = false;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const fillers = ['Nothing — this part is only music.', 'That the video is sponsored.', 'That the topic is too hard to explain.', 'A recipe for bread.'];
+  const session = {
+    async prompt(text) {
+      await wait(450);
+      const part = (text.match(/"{3}([\s\S]*)"{3}/) || [])[1] || '';
+      const sentences = part.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter((x) => x.length > 25).map((x) => x.slice(0, 90));
+      const said = sentences[Math.floor(sentences.length / 2)] || 'Something about the topic.';
+      const choices = [said, ...fillers.slice(0, 3)];
+      return JSON.stringify({ question: 'Which of these does the video say in this part?', choices, answer: 0, why: `The speaker says: “${said}”` });
+    },
+    clone: async () => session,
+    destroy() {}
+  };
+  return {
+    availability: async () => (downloaded ? 'available' : 'downloadable'),
+    async create({ monitor }) {
+      const target = new EventTarget();
+      monitor?.(target);
+      if (!downloaded) {
+        for (const loaded of [0, 0.4, 0.8, 1]) {
+          await wait(250);
+          target.dispatchEvent(Object.assign(new Event('downloadprogress'), { loaded }));
+        }
+        downloaded = true;
+      }
+      return session;
+    }
+  };
+})();
+
+function quizMessage(...parts) {
+  const box = document.createElement('div');
+  box.className = 'kp-msg';
+  box.append(...parts);
+  el.quizBody.replaceChildren(box);
+  return box;
+}
+
+async function loadQuizCache() {
+  quiz.cache ??= (await api.getLocal(QUIZ_CACHE)) || {};
+  return quiz.cache;
+}
+async function saveQuizCache(key, questions) {
+  const cache = await loadQuizCache();
+  cache[key] = { at: Date.now(), title: video.title, questions };
+  quiz.cache = Object.fromEntries(Object.entries(cache).sort((a, b) => b[1].at - a[1].at).slice(0, 30));
+  await api.setLocal(QUIZ_CACHE, quiz.cache);
+}
+
+// A new try at the same questions, with the choices in a new order.
+function startAttempt(key, questions) {
+  quiz.abort?.abort();
+  Object.assign(quiz, {
+    key, questions: questions.map((q) => QZ.shuffle(q)), answers: [], index: 0,
+    total: questions.length, generating: false, abort: null, failed: ''
+  });
+  renderQuiz({ focus: true });
+}
+
+async function openQuiz({ fresh = false } = {}) {
+  if (transcript.status !== 'ready' || !kp.can.quiz) return;
+  showCard('quiz');
+  const key = kpKey();
+  if (!fresh && quiz.key === key && (quiz.questions.length || quiz.generating)) return renderQuiz({ focus: true });
+  const cached = !fresh && (await loadQuizCache())[key];
+  if (cached?.questions?.length) return startAttempt(key, cached.questions);
+  const lang = transcript.tracks[transcript.track]?.lang || 'en';
+  const langs = await QZ.languages(api.languageModel(), lang);
+  if (!langs) {
+    const name = transcript.tracks[transcript.track]?.name || lang;
+    quizMessage(`Chrome’s built-in model can’t read ${name} yet. If the video has English captions, switch the transcript to English and try again.`);
+    return;
+  }
+  if (langs.state === 'downloadable' || langs.state === 'downloading') {
+    const intro = document.createElement('p');
+    intro.append('Five questions about this video, written by Chrome’s own AI model ', Object.assign(document.createElement('b'), { textContent: 'on this computer' }),
+      ' — the transcript never leaves it. Chrome downloads the model once (a few GB) and keeps it for every site and extension.');
+    const start = quizButton(langs.state === 'downloading' ? 'Continue' : 'Download the model and start', () => runQuiz(key), { icon: 'i-download', cls: 'tool-btn' });
+    quizMessage(intro, start);
+    return;
+  }
+  runQuiz(key);
+}
+
+async function runQuiz(key) {
+  quiz.abort?.abort();
+  const abort = new AbortController();
+  Object.assign(quiz, { key, questions: [], answers: [], index: 0, total: QUIZ_SIZE, generating: true, abort, failed: '', progress: 'Starting Chrome’s model…', loaded: 1 });
+  renderQuiz();
+  setSub('quiz', 'Written on this computer · nothing is sent');
+  try {
+    const questions = await QZ.run({
+      LanguageModel: api.languageModel(),
+      lines: transcript.lines,
+      chapters: chapters.videoId === video.id ? chapters.list : [],
+      title: video.title,
+      lang: transcript.tracks[transcript.track]?.lang || 'en',
+      count: QUIZ_SIZE,
+      signal: abort.signal,
+      onDownload: (loaded) => {
+        if (quiz.abort !== abort) return;
+        quiz.progress = loaded < 1 ? `Downloading the model… ${Math.round(loaded * 100)}%` : 'Writing the first question…';
+        quiz.loaded = loaded;
+        if (!quiz.questions.length) renderQuiz();
+      },
+      onQuestion: ({ total, question }) => {
+        if (quiz.abort !== abort) return;
+        quiz.total = total;
+        quiz.questions.push(question);
+        quiz.progress = 'Writing the next question…';
+        // Waiting on this one: show it. Otherwise only the dots change.
+        if (quiz.index === quiz.questions.length - 1 && quiz.answers[quiz.index] === undefined) renderQuiz({ focus: true });
+        else renderQuizDots();
+      }
+    });
+    if (quiz.abort !== abort) return;
+    quiz.generating = false;
+    quiz.total = questions.length;
+    if (!questions.length) quiz.failed = 'The model couldn’t write sound questions for this video. Try again, or try key points instead.';
+    else saveQuizCache(key, questions);
+    finishGenerating();
+  } catch (error) {
+    if (quiz.abort !== abort || error?.name === 'AbortError') return;
+    quiz.generating = false;
+    quiz.total = quiz.questions.length;
+    quiz.failed = error?.code === 'unavailable' ? 'Chrome’s built-in model isn’t available here.'
+      : error?.name === 'NotAllowedError' ? 'Chrome needs a click to start the model — press Try again.'
+        : `Couldn’t write more questions (${error?.name || 'error'}). Try again in a moment.`;
+    finishGenerating();
+  } finally {
+    if (quiz.abort === abort) quiz.abort = null;
+  }
+}
+
+// Writing has stopped: redraw what's on screen if it was waiting, or just the dots and the Next label.
+function finishGenerating() {
+  const waiting = quiz.index >= quiz.questions.length;
+  const answered = quiz.answers[quiz.index] !== undefined;
+  if (waiting || answered) renderQuiz({ focus: waiting });
+  else renderQuizDots();
+}
+
+function renderQuizDots() {
+  const dots = el.quizBody.querySelector('.quiz-dots');
+  if (!dots) return;
+  const total = Math.max(quiz.total, quiz.questions.length);
+  dots.replaceChildren(...Array.from({ length: total }, (_, i) => {
+    const dot = document.createElement('i');
+    const answer = quiz.answers[i];
+    dot.dataset.state = answer !== undefined ? (answer === quiz.questions[i].answer ? 'right' : 'wrong')
+      : i === quiz.index ? 'now' : i >= quiz.questions.length ? 'wait' : '';
+    return dot;
+  }));
+  const count = el.quizBody.querySelector('.quiz-count');
+  if (count) count.textContent = `Question ${quiz.index + 1} of ${total}`;
+}
+
+function quizButton(label, run, { icon, cls = 'tool-btn small' } = {}) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = cls;
+  if (icon) button.innerHTML = `<svg><use href="#${icon}"/></svg>`;
+  button.append(label);
+  button.addEventListener('click', run);
+  return button;
+}
+
+function renderQuiz({ focus = false } = {}) {
+  const q = quiz.questions[quiz.index];
+  if (q) return renderQuestion(q, focus);
+  if (quiz.generating) {
+    const working = document.createElement('div');
+    working.className = 'kp-working';
+    const label = document.createElement('span');
+    label.textContent = quiz.progress || 'Writing questions…';
+    const bar = document.createElement('div');
+    bar.className = 'kp-progress';
+    const fill = document.createElement('i');
+    fill.style.width = `${Math.round((quiz.loaded < 1 ? quiz.loaded : quiz.questions.length / Math.max(1, quiz.total)) * 100)}%`;
+    bar.append(fill);
+    working.append(label, bar);
+    el.quizBody.replaceChildren(working);
+    return;
+  }
+  if (!quiz.questions.length) {
+    quizMessage(quiz.failed || 'No questions yet.', quizButton('Try again', () => runQuiz(kpKey()), { cls: 'tool-btn' }));
+    return;
+  }
+  renderQuizScore(focus);
+}
+
+function renderQuestion(q, focus) {
+  const answered = quiz.answers[quiz.index];
+  const top = document.createElement('div');
+  top.className = 'quiz-top';
+  const count = document.createElement('span');
+  count.className = 'quiz-count';
+  if (q.chapter) count.title = q.chapter;
+  const dots = document.createElement('span');
+  dots.className = 'quiz-dots';
+  dots.setAttribute('aria-hidden', 'true');
+  top.append(count, dots);
+
+  const text = document.createElement('p');
+  text.className = 'quiz-q';
+  text.id = 'quiz-q';
+  text.textContent = q.question;
+
+  const list = document.createElement('ul');
+  list.className = 'quiz-choices';
+  list.setAttribute('aria-labelledby', 'quiz-q');
+  q.choices.forEach((choice, i) => {
+    const li = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'quiz-choice';
+    const key = document.createElement('kbd');
+    key.textContent = String(i + 1);
+    const label = document.createElement('span');
+    label.textContent = choice;
+    button.append(key, label);
+    if (answered !== undefined) {
+      button.disabled = true;
+      button.dataset.state = i === q.answer ? 'right' : i === answered ? 'wrong' : 'dim';
+    }
+    button.addEventListener('click', () => answerQuiz(i));
+    li.append(button);
+    list.append(li);
+  });
+
+  const parts = [top, text, list];
+  if (answered !== undefined) {
+    const right = answered === q.answer;
+    const why = document.createElement('div');
+    why.className = 'quiz-why';
+    why.dataset.tone = right ? 'right' : 'wrong';
+    why.setAttribute('role', 'status');
+    const head = document.createElement('b');
+    head.textContent = right ? 'Right.' : `Not quite — it’s ${q.answer + 1}.`;
+    why.append(head, q.why || '');
+    const actions = document.createElement('div');
+    actions.className = 'quiz-actions';
+    actions.append(quizButton(`Watch ${formatTime(q.t)}`, () => seekTo(q.t), { icon: 'i-play' }));
+    const last = quiz.index + 1 >= quiz.questions.length && !quiz.generating;
+    const next = quizButton(last ? 'See my score' : 'Next', nextQuestion, { cls: 'tool-btn small primary' });
+    next.dataset.next = '';
+    actions.append(next);
+    parts.push(why, actions);
+  }
+  el.quizBody.replaceChildren(...parts);
+  renderQuizDots();
+  setSub('quiz', answered !== undefined ? 'Enter for the next · on this computer' : 'Keys 1–4 answer · on this computer');
+  if (focus) el.quizBody.querySelector(answered !== undefined ? '[data-next]' : '.quiz-choice')?.focus({ focusVisible: false });
+}
+
+function answerQuiz(choice) {
+  const q = quiz.questions[quiz.index];
+  if (!q || quiz.answers[quiz.index] !== undefined) return;
+  quiz.answers[quiz.index] = choice;
+  renderQuestion(q, true);
+}
+
+function nextQuestion() {
+  if (quiz.answers[quiz.index] === undefined) return;
+  quiz.index += 1;
+  renderQuiz({ focus: true });
+}
+
+function renderQuizScore(focus) {
+  const asked = quiz.questions.filter((_, i) => quiz.answers[i] !== undefined).length;
+  const right = quiz.questions.filter((q, i) => quiz.answers[i] === q.answer).length;
+  const missed = quiz.questions.filter((q, i) => quiz.answers[i] !== undefined && quiz.answers[i] !== q.answer);
+  const score = document.createElement('div');
+  score.className = 'quiz-score';
+  const big = document.createElement('b');
+  big.textContent = `${right}/${asked}`;
+  const words = document.createElement('span');
+  words.textContent = !missed.length ? 'All right — you’ve got this video.'
+    : right >= asked / 2 ? 'Good. Each miss below jumps to the part that explains it.'
+      : 'Worth another look. Each miss below jumps to the part that explains it.';
+  score.append(big, words);
+  const parts = [score];
+  if (missed.length) {
+    const list = document.createElement('ul');
+    list.className = 'quiz-missed';
+    for (const q of missed) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'kp-point';
+      btn.title = `Jump to ${formatTime(q.t)}`;
+      const body = document.createElement('span');
+      const answer = document.createElement('b');
+      answer.textContent = q.choices[q.answer];
+      body.append(`${q.question} `, answer);
+      const when = document.createElement('em');
+      when.textContent = formatTime(q.t);
+      btn.append(body, when);
+      btn.addEventListener('click', () => seekTo(q.t));
+      li.append(btn);
+      list.append(li);
+    }
+    parts.push(list);
+  }
+  if (quiz.failed) {
+    const note = document.createElement('p');
+    note.className = 'kp-msg';
+    note.textContent = `Only ${quiz.questions.length} this time. ${quiz.failed}`;
+    parts.push(note);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'quiz-actions';
+  if (missed.length) {
+    const save = quizButton('Save misses', () => saveQuizNotes(missed), { icon: 'i-note' });
+    save.title = 'Add each miss to your notes at its moment, so spaced review brings it back';
+    actions.append(save);
+  }
+  actions.append(
+    quizButton('Retry', () => startAttempt(quiz.key, quiz.questions), { cls: 'link-btn' }),
+    quizButton('New quiz', () => runQuiz(kpKey()), { cls: 'tool-btn small primary' })
+  );
+  parts.push(actions);
+  el.quizBody.replaceChildren(...parts);
+  setSub('quiz', `${right} of ${asked} right · written on this computer`);
+  if (focus) actions.querySelector('.primary')?.focus({ focusVisible: false });
+}
+
+// Misses become notes at their moment, so spaced review brings them back.
+function saveQuizNotes(missed) {
+  if (!video.id) return;
+  const have = new Set(notes.items.map((n) => n.text));
+  let added = 0;
+  for (const q of missed) {
+    const text = `Quiz · ${q.question} — ${q.choices[q.answer]}`;
+    if (have.has(text)) continue;
+    notes.items.push({ id: crypto.randomUUID(), t: Math.floor(q.t), text });
+    have.add(text);
+    added += 1;
+  }
+  if (added) {
+    saveNotes();
+    renderNotes();
+  }
+  toast(added ? `${added} note${added === 1 ? '' : 's'} added — they’ll come back in review` : 'They’re already in your notes');
+}
+
+// 1–4 answer, Enter goes on. True when the key was used.
+function quizKey(event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.target.matches?.('input, textarea')) return false;
+  const q = quiz.questions[quiz.index];
+  if (!q) return false;
+  if (/^[1-4]$/.test(event.key) && quiz.answers[quiz.index] === undefined) {
+    answerQuiz(Number(event.key) - 1);
+    return true;
+  }
+  if (event.key === 'Enter' && quiz.answers[quiz.index] !== undefined && !event.target.closest?.('.quiz-actions button:not([data-next])')) {
+    nextQuestion();
+    return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -4098,7 +4523,8 @@ function paletteCommands() {
     () => seekTo(chapter.start), { keywords: 'go to jump' }));
   add('Transcript', 'Search the transcript', () => { showView('chapters'); setContentsMode('transcript', { focusSearch: true }); setReading(false); }, { hint: '/' });
   add('Transcript', 'Reading mode', () => { showView('chapters'); setContentsMode('transcript'); setReading(true); }, { hint: 'R', keywords: 'article read' });
-  if (!el.kpToggle.hidden) add('Transcript', 'Key points', () => { showView('chapters'); setContentsMode('transcript'); openKeypoints(); }, { hint: 'G', keywords: 'summary summarise ai gist' });
+  if (kp.can.points) add('Transcript', 'Key points', () => { showView('chapters'); setContentsMode('transcript'); openKeypoints(); }, { hint: 'G', keywords: 'summary summarise ai gist' });
+  if (kp.can.quiz) add('Transcript', 'Quiz me on this video', () => { showView('chapters'); setContentsMode('transcript'); openQuiz(); }, { hint: 'Q', keywords: 'test questions check ai' });
   add('Notes', 'New note', () => { showView('notes'); el.noteInput.focus(); }, { hint: 'N' });
   add('Notes', 'Share a study pack of this video', downloadStudyPack, { keywords: 'export friend file json' });
   add('Notes', 'Export this video to Anki', downloadAnki, { keywords: 'flashcards deck cards study words' });
@@ -4535,10 +4961,17 @@ function bindControls(settings) {
       setReading(!reading.on);
     },
     g: () => {
-      if (el.kpToggle.hidden) return;
+      if (!kp.can.points) return;
       showView('chapters');
       setContentsMode('transcript');
-      if (el.kpCard.hidden) openKeypoints();
+      if (el.kpCard.hidden || kp.mode !== 'points') openKeypoints();
+      else closeKeypoints();
+    },
+    q: () => {
+      if (!kp.can.quiz) return;
+      showView('chapters');
+      setContentsMode('transcript');
+      if (el.kpCard.hidden || kp.mode !== 'quiz') openQuiz();
       else closeKeypoints();
     },
     k: togglePlay,
