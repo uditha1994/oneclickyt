@@ -5,6 +5,8 @@
 // reviewState: { "<videoId>:<noteId>" | "vocab:<id>" | "line:<id>": { step, due, at, retired? } },
 // where `at` is when it was last graded (sync keeps the most recent grading).
 // Lines saved from the speaking check (speech.items with `saved`) are reviewed too.
+// reviewLog: { day, count, days: { "YYYY-MM-DD": reviews } } — today's count (for the daily
+// limit) and a year of daily counts for the review calendar and streak.
 globalThis.OneClickReview ??= (() => {
   const DAY = 86400000;
   const INTERVALS = [1, 3, 7, 16, 35]; // days
@@ -76,5 +78,72 @@ globalThis.OneClickReview ??= (() => {
     return candidates.sort((a, b) => b.length - a.length)[0] || null;
   }
 
-  return { dueItems, grade, nextInterval, keyOf, clozeWord, DAILY_LIMIT };
+  // Only what review needs from local storage (notes, words, lines, progress), not transcripts,
+  // resume points or watch history, which can be much bigger.
+  const OWN_KEYS = ['vocab', 'speech', 'reviewState', 'reviewLog'];
+  const isReviewKey = (key) => NOTE_KEY.test(key) || OWN_KEYS.includes(key);
+  async function load(area = globalThis.chrome.storage.local) {
+    if (!area.getKeys) return area.get(null);
+    return area.get((await area.getKeys()).filter(isReviewKey));
+  }
+
+  // ---- The review calendar ----
+  const dayOf = (time) => new Date(time).toLocaleDateString('en-CA');
+  const KEEP_DAYS = 400;
+
+  // The log after one more review today.
+  function logReview(log, now = Date.now()) {
+    const day = dayOf(now);
+    const days = { ...(log?.days || {}) };
+    // Older logs only had today's count.
+    if (log?.day && log.count && !days[log.day]) days[log.day] = log.count;
+    days[day] = (days[day] || 0) + 1;
+    const oldest = dayOf(now - KEEP_DAYS * DAY);
+    for (const key of Object.keys(days)) if (key < oldest) delete days[key];
+    return { day, count: (log?.day === day ? log.count || 0 : 0) + 1, days };
+  }
+
+  // Reviews per day: this computer's log, filled in from each card's last grading (which sync
+  // brings from your other computers, and which also covers days before the log existed).
+  function reviewDays(all) {
+    const days = { ...(all.reviewLog?.days || {}) };
+    if (all.reviewLog?.day && all.reviewLog.count) days[all.reviewLog.day] = Math.max(days[all.reviewLog.day] || 0, all.reviewLog.count);
+    const graded = {};
+    for (const entry of Object.values(all.reviewState || {})) {
+      if (entry?.at) {
+        const day = dayOf(entry.at);
+        graded[day] = (graded[day] || 0) + 1;
+      }
+    }
+    for (const [day, n] of Object.entries(graded)) days[day] = Math.max(days[day] || 0, n);
+    return days;
+  }
+
+  // Current streak (days in a row up to today, or up to yesterday while today is still open),
+  // the longest one, and the total.
+  function streaks(days, now = Date.now()) {
+    const has = (time) => (days[dayOf(time)] || 0) > 0;
+    // Step by calendar day at noon, so daylight-saving changes don't skip or repeat a day.
+    const noon = new Date(now);
+    noon.setHours(12, 0, 0, 0);
+    const back = (n) => new Date(noon.getFullYear(), noon.getMonth(), noon.getDate() - n, 12).getTime();
+    const today = has(now);
+    let current = 0;
+    for (let n = today ? 0 : 1; has(back(n)); n += 1) current += 1;
+    const sorted = Object.keys(days).filter((d) => days[d] > 0).sort();
+    let best = 0;
+    let run = 0;
+    let prev = null;
+    for (const day of sorted) {
+      const [y, m, d] = day.split('-').map(Number);
+      const t = new Date(y, m - 1, d, 12).getTime();
+      run = prev !== null && Math.round((t - prev) / DAY) === 1 ? run + 1 : 1;
+      best = Math.max(best, run);
+      prev = t;
+    }
+    const total = sorted.reduce((n, day) => n + days[day], 0);
+    return { current, best: Math.max(best, current), today, total, activeDays: sorted.length };
+  }
+
+  return { dueItems, grade, nextInterval, keyOf, clozeWord, DAILY_LIMIT, load, isReviewKey, logReview, reviewDays, streaks, dayOf };
 })();

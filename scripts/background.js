@@ -1,5 +1,6 @@
-// Service worker: context menus, SponsorBlock lookups, and global keyboard
-// shortcuts routed to the YouTube tab you used last.
+// Service worker: context menus, SponsorBlock lookups, global keyboard shortcuts routed to
+// the YouTube tab you used last, notes sync, and the count of reviews due on the toolbar icon.
+importScripts('review.js');
 
 // ---- Context menu -------------------------------------------------------------
 // Menus persist across worker restarts, so create them only on install/update.
@@ -115,8 +116,43 @@ function flashBadge(text, color = '#e3262c') {
   chrome.action.setBadgeBackgroundColor({ color });
   chrome.action.setBadgeTextColor?.({ color: '#ffffff' });
   chrome.action.setBadgeText({ text });
-  badgeTimer = setTimeout(() => chrome.action.setBadgeText({ text: '' }), 1400);
+  badgeShownUntil = Date.now() + 1400;
+  // Then back to the due count (counted again: a restarted worker no longer knows it).
+  badgeTimer = setTimeout(() => { badgeShownUntil = 0; refreshDueBadge(0); }, 1400);
 }
+
+// ---- Reviews due, on the toolbar icon ------------------------------------------------
+// The number of notes, words and lines to review today (up to the daily 20), so you know
+// without opening anything. Off with "Show how many are due" in the library's review.
+// Re-counted when something it depends on changes, and every half hour (cards come due
+// with time).
+let dueCount = 0;
+async function countDue() {
+  const { reviewBadge = true } = await chrome.storage.sync.get({ reviewBadge: true });
+  if (!reviewBadge) return 0;
+  return OneClickReview.dueItems(await OneClickReview.load()).items.length;
+}
+function showDueBadge() {
+  if (Date.now() < badgeShownUntil) return; // a shortcut's flash is showing
+  chrome.action.setBadgeBackgroundColor({ color: '#3c4043' });
+  chrome.action.setBadgeTextColor?.({ color: '#ffffff' });
+  chrome.action.setBadgeText({ text: dueCount ? String(dueCount) : '' });
+  chrome.action.setTitle({ title: dueCount ? `OneClickYT · ${dueCount} to review today` : 'OneClickYT' });
+}
+let badgeShownUntil = 0;
+let dueTimer = null;
+function refreshDueBadge(delay = 1200) {
+  clearTimeout(dueTimer);
+  dueTimer = setTimeout(async () => {
+    try { dueCount = await countDue(); } catch { dueCount = 0; }
+    showDueBadge();
+  }, delay);
+}
+// Creating it again on every worker start would restart its clock, so only when missing.
+chrome.alarms?.get('due-badge').then((alarm) => { if (!alarm) chrome.alarms.create('due-badge', { periodInMinutes: 30 }); });
+chrome.alarms?.onAlarm.addListener((alarm) => { if (alarm.name === 'due-badge') refreshDueBadge(0); });
+chrome.runtime.onInstalled.addListener(() => refreshDueBadge(0));
+chrome.runtime.onStartup.addListener(() => refreshDueBadge(0));
 
 const sendCommand = (tabId, name) =>
   chrome.tabs.sendMessage(tabId, { action: 'command', name }, { frameId: 0 });
@@ -297,8 +333,10 @@ async function syncKeys(keys, removed = new Map()) {
 }
 
 async function syncAll() {
-  const [local, remote] = await Promise.all([chrome.storage.local.get(null), chrome.storage.sync.get(null)]);
-  const keys = [...new Set([...Object.keys(local), ...Object.keys(remote)])].filter((key) => NOTE_KEY.test(key));
+  // Only the key names are needed here; getKeys skips reading every transcript and note.
+  const keysOf = async (area) => (area.getKeys ? area.getKeys() : Object.keys(await area.get(null)));
+  const [local, remote] = await Promise.all([keysOf(chrome.storage.local), keysOf(chrome.storage.sync)]);
+  const keys = [...new Set([...local, ...remote])].filter((key) => NOTE_KEY.test(key));
   const { full, tooBig } = await syncKeys(keys);
   const words = await syncWords();
   const review = await syncReview();
@@ -558,6 +596,7 @@ function queueLocalChange(key, change) {
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if ((area === 'local' && Object.keys(changes).some(OneClickReview.isReviewKey)) || (area === 'sync' && changes.reviewBadge)) refreshDueBadge();
   if (area === 'sync' && changes.syncNotes) {
     const on = !!changes.syncNotes.newValue;
     inSyncChain(async () => {

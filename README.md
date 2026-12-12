@@ -48,6 +48,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Speaking history**: every practised line keeps its tries and best score (the card shows "Your best so far").
   A line scored under 70 % goes into spaced review by itself; the 🕘 button on the card adds or removes any line. The
   library's **Speaking** view lists them all, and review shows them as "say it out loud" cards with a link to hear it
+- **Say it in review**: on a line card in the library's review press **Say it** (or `S`) and read the line. It stops by
+  itself when you finish, marks the words you got, shows your score, pace and a recording, and suggests the grade
 - **Reading mode** (`R`): the transcript as calm paragraphs with chapter headings, following the video. Select any words
   and press **Save quote** to keep them as a note with their exact time range
 - **Quote into notes**: one click adds a transcript line to your notes at its timestamp.
@@ -75,6 +77,8 @@ The popup has five tabs. The now-playing strip and seek bar (with chapter divide
 - **Spaced review**: your notes and clips come back like flashcards — a day after you write them, then 3, 7, 16 and
   35 days later. Review up to 20 a day in the library (keys `1` Again, `2` Got it, `3` Done with it); the popup's
   Library button shows how many are due. **Quiz me** hides one key word in each note until you press `Space`
+- **Review calendar and streak**: the end of each review shows the last 20 weeks, your streak and your best one. The
+  toolbar icon shows how many cards are due today (turn it off at the end of a review)
 - **Notes library**: every note from every video on one page. Search across all of them, edit in place, filter to
   bookmarks or clips, export everything as one Markdown file, and back up / restore your notes as JSON
 - **Sync** (opt-in, from the library): notes and saved words follow you to other computers signed in to the same
@@ -192,9 +196,10 @@ scripts/popup.js       Popup controller: polls tab state, sends commands, transc
 scripts/library.js     Notes library: search, edit, export, backup and restore
 scripts/content.js     Isolated content script: message router, volume boost, skipping, memory, shortcuts
 scripts/page-bridge.js MAIN-world script that talks to YouTube's player API (chapters, transcripts)
-scripts/background.js  Service worker: menus, SponsorBlock lookups, global shortcuts, notes sync
+scripts/background.js  Service worker: menus, SponsorBlock lookups, global shortcuts, sync, due count on the icon
 scripts/schedule.js    Focus schedule logic, shared by the content script and the popup
-scripts/review.js      Spaced review schedule and Quiz me word, shared by the library and the popup
+scripts/review.js      Spaced review schedule, Quiz me word, review calendar and streak (library, popup, worker)
+scripts/speak.js       Speaking check: microphone, recognition, word scoring and voice timing (popup and library)
 scripts/anki.js        Anki export (tab-separated, with Anki's file headers), shared by the library and the popup
 mic.html, scripts/mic.js  One-time microphone permission page for the speaking check
 ```

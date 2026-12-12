@@ -342,7 +342,7 @@ function createExtensionApi() {
       chrome.tabs.create({ url: chrome.runtime.getURL(`library.html${hash}`) });
       closePopup();
     },
-    getAllLocal: () => chrome.storage.local.get(null),
+    getReviewData: () => globalThis.OneClickReview.load(),
     openShortcuts: () => {
       chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
       closePopup();
@@ -580,7 +580,7 @@ function createPreviewApi() {
     setLocal: async (key, value) => { local[key] = value; },
     openYouTube: () => window.open('https://www.youtube.com/', '_blank'),
     openLibrary: (hash = '') => window.open(`library.html${hash}`, '_blank'),
-    getAllLocal: async () => ({ ...local }),
+    getReviewData: async () => ({ ...local }),
     openShortcuts: () => toast('Opens chrome://extensions/shortcuts'),
     openSidePanel: () => window.open('popup.html?panel', '_blank', 'width=380,height=900'),
     isConnected: () => mode !== 'idle',
@@ -601,7 +601,7 @@ function createPreviewApi() {
       { name: 'prev-chapter', description: 'Previous chapter', shortcut: '' }
     ],
     onLocalChange: () => {},
-    version: '1.15.0'
+    version: '1.16.0'
   };
 }
 
@@ -759,8 +759,15 @@ function renderProgress() {
   renderTranscriptProgress(time);
 }
 
+// Redrawn every frame while playing; while paused only when something moved (a poll, a drag,
+// a loop mark), so an open popup on a paused video costs nothing.
+let progressDrawn = '';
 function animateProgress() {
-  renderProgress();
+  const key = clock.paused ? `${clock.at}|${clock.time}|${clock.duration}|${notes.draftTime}|${loop.a}|${loop.b}` : '';
+  if (!key || key !== progressDrawn) {
+    renderProgress();
+    progressDrawn = key;
+  }
   requestAnimationFrame(animateProgress);
 }
 
@@ -1958,7 +1965,7 @@ function renderPlanner() {
 
 // Keep the planner fresh while it's on screen (progress and the current video change).
 setInterval(() => {
-  const onScreen = planner.root?.isConnected && (!el.panePlaylist.hidden || !el.emptyPlanner.hidden);
+  const onScreen = !document.hidden && planner.root?.isConnected && (!el.panePlaylist.hidden || !el.emptyPlanner.hidden);
   if (onScreen && Date.now() - planner.loadedAt > 4000) loadPlaylist();
 }, 1000);
 
@@ -2338,8 +2345,7 @@ function setShadowPrefs(change, { quiet = false } = {}) {
 // turned into words and lined up with the line's words.
 const practice = {
   index: -1, line: null, length: 0, lang: '', phase: '', round: 0, times: 0, best: null, tries: 0,
-  stream: null, ctx: null, analyser: null, samples: null,
-  attempt: null, lastUrl: '', hideTimer: null, localAsr: null, lineId: '', history: null
+  mic: null, attempt: null, lastUrl: '', hideTimer: null, lineId: '', history: null
 };
 
 // ---- Speaking history: each practised line's tries and best score (local `speech`) ----
@@ -2410,34 +2416,24 @@ async function togglePracticeSave() {
   renderPracticeHistory();
   toast(item.saved ? 'Line saved — it comes back in spaced review' : 'Taken out of review');
 }
-const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
-const ASR_KEY = 'oneclickyt-asr'; // 'off' once this browser's speech service has failed
-const asrOff = () => { try { return localStorage.getItem(ASR_KEY) === 'off'; } catch { return false; } };
-
-async function micState() {
-  try { return (await navigator.permissions.query({ name: 'microphone' })).state; } catch { return 'prompt'; }
-}
+// Microphone, recognition and scoring are shared with the library (scripts/speak.js).
+const Speak = globalThis.OneClickSpeak;
+const { NO_SPACES } = Speak;
 
 // Opens the microphone for this practice run; false (and the setup tab) when it isn't allowed yet.
 async function ensureMic() {
-  if (api.fakeSpeech || practice.stream?.active) return true;
+  if (api.fakeSpeech || practice.mic?.stream.active) return true;
   if (!navigator.mediaDevices?.getUserMedia || !globalThis.MediaRecorder) {
     toast('This browser can’t record here — the speaking check is off', { error: true });
     return false;
   }
-  if ((await micState()) !== 'granted') {
+  if ((await Speak.micState()) !== 'granted') {
     toast('Allow the microphone once in the tab that opens');
     setTimeout(() => api.openMicSetup(), 700);
     return false;
   }
   try {
-    practice.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    practice.ctx = new AudioContext();
-    practice.analyser = practice.ctx.createAnalyser();
-    practice.analyser.fftSize = 1024;
-    practice.samples = new Float32Array(practice.analyser.fftSize);
-    practice.ctx.createMediaStreamSource(practice.stream).connect(practice.analyser);
-    practice.ctx.resume().catch(() => {}); // starts suspended when the click's gesture has run out
+    practice.mic = await Speak.openMic();
     return true;
   } catch (error) {
     if (error?.name === 'NotAllowedError') setTimeout(() => api.openMicSetup(), 700);
@@ -2447,9 +2443,8 @@ async function ensureMic() {
 }
 
 function releaseMic() {
-  practice.stream?.getTracks().forEach((track) => track.stop());
-  practice.ctx?.close().catch(() => {});
-  Object.assign(practice, { stream: null, ctx: null, analyser: null });
+  practice.mic?.close();
+  practice.mic = null;
 }
 
 // How long the line takes to say at 1×. Captions have no end times, and the next line can start
@@ -2467,7 +2462,7 @@ async function startShadowing(i) {
   const prefs = shadowPrefs();
   const length = spokenLength(i);
   if (prefs.check && !(await ensureMic())) {
-    if (!api.fakeSpeech && !practice.stream) return;
+    if (!api.fakeSpeech && !practice.mic) return;
   }
   // With the check on, your turn is a little longer: time to start, and a margin for slower speech.
   const speakMs = prefs.check ? Math.round(length * 1000 * 1.4 + 1600) : undefined;
@@ -2558,28 +2553,25 @@ function beginAttempt(ms) {
   abortAttempt();
   const attempt = { chunks: [], heard: '', asr: false, asrError: '', levels: [], started: performance.now(), done: null };
   practice.attempt = attempt;
-  if (practice.ctx?.state === 'suspended') practice.ctx.resume().catch(() => {});
+  if (practice.mic?.ctx.state === 'suspended') practice.mic.ctx.resume().catch(() => {});
   el.shadowMeter.hidden = false;
   el.shadowResult.hidden = true;
   el.shadowLine.textContent = practice.line.text;
-  if (practice.stream) {
+  if (practice.mic) {
     try {
-      attempt.recorder = new MediaRecorder(practice.stream);
+      attempt.recorder = new MediaRecorder(practice.mic.stream);
       attempt.recorder.ondataavailable = (event) => { if (event.data.size) attempt.chunks.push(event.data); };
       attempt.stopped = new Promise((resolve) => { attempt.recorder.onstop = resolve; });
       attempt.recorder.start();
     } catch { attempt.recorder = null; }
   }
-  if (Recognition && !asrOff() && !api.fakeSpeech) startRecognition(attempt);
+  if (Speak.canRecognise() && !api.fakeSpeech) startRecognition(attempt);
   // Level meter and voice timing, 20 times a second.
   const bars = [...el.shadowMeter.children];
   attempt.meter = setInterval(() => {
     let level = 0;
-    if (practice.analyser) {
-      practice.analyser.getFloatTimeDomainData(practice.samples);
-      let sum = 0;
-      for (const v of practice.samples) sum += v * v;
-      level = Math.sqrt(sum / practice.samples.length);
+    if (practice.mic) {
+      level = practice.mic.level();
     } else if (api.fakeSpeech) {
       const t = (performance.now() - attempt.started) / 1000;
       level = t > 0.4 && t < 0.4 + practice.length * 1.1 ? 0.05 + Math.random() * 0.08 : 0.003;
@@ -2596,34 +2588,12 @@ function beginAttempt(ms) {
 }
 
 async function startRecognition(attempt) {
-  try {
-    const recognition = new Recognition();
-    recognition.lang = practice.lang;
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
-    // On-device recognition where the browser offers it (audio then stays on this computer).
-    if (typeof Recognition.available === 'function' && practice.localAsr === null) {
-      try { practice.localAsr = (await Recognition.available({ langs: [practice.lang], processLocally: true })) === 'available'; } catch { practice.localAsr = false; }
-    }
-    if (practice.localAsr && 'processLocally' in recognition) recognition.processLocally = true;
-    recognition.onresult = (event) => {
-      attempt.heard = [...event.results].map((result) => result[0]?.transcript || '').join(' ').trim();
-    };
-    recognition.onerror = (event) => {
-      attempt.asrError = event.error;
-      // No speech service in this browser (Brave, offline, blocked): stop trying for good.
-      if (['network', 'service-not-allowed', 'language-not-supported'].includes(event.error)) {
-        try { if (event.error !== 'language-not-supported') localStorage.setItem(ASR_KEY, 'off'); } catch { /* storage blocked */ }
-      }
-    };
-    attempt.ended = new Promise((resolve) => { recognition.onend = resolve; });
-    recognition.start();
-    attempt.recognition = recognition;
-    attempt.asr = true;
-  } catch {
-    attempt.asr = false;
+  const session = await Speak.recognise(practice.lang);
+  if (practice.attempt !== attempt) {
+    try { session.recognition?.abort(); } catch { /* not started */ }
+    return;
   }
+  Object.assign(attempt, { session, asr: session.on, ended: session.ended, recognition: session.recognition });
 }
 
 function abortAttempt() {
@@ -2655,6 +2625,7 @@ function finishAttempt() {
     await Promise.race([Promise.all([attempt.stopped, attempt.ended].filter(Boolean)), wait(1500)]);
     if (practice.attempt !== attempt) return;
     practice.attempt = null;
+    if (attempt.session) Object.assign(attempt, { heard: attempt.session.heard, asrError: attempt.session.error });
     if (attempt.chunks.length) {
       if (practice.lastUrl) URL.revokeObjectURL(practice.lastUrl);
       practice.lastUrl = URL.createObjectURL(new Blob(attempt.chunks, { type: attempt.recorder?.mimeType || 'audio/webm' }));
@@ -2674,112 +2645,25 @@ function finishAttempt() {
   return attempt.done;
 }
 
-// ---- Comparing what you said with the line ----
-const NO_SPACES = /^(ja|zh|th|lo|km|my)\b/i;
-const foldWord = (word) => word.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’-]/g, '');
-function lineTokens(text, lang) {
-  if (NO_SPACES.test(lang)) return [...text].filter((c) => /[\p{L}\p{N}]/u.test(c)).map(foldWord);
-  return (text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu) || []).map(foldWord);
-}
-function nearlySame(a, b) {
-  if (a === b) return true;
-  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
-  // One letter added, dropped or changed ("colour" / "color").
-  let i = 0;
-  while (i < a.length && a[i] === b[i]) i += 1;
-  return a.slice(i + (a.length >= b.length ? 1 : 0)) === b.slice(i + (b.length >= a.length ? 1 : 0));
-}
-// Which target words were said, in order (longest common subsequence).
-function matchWords(target, heard) {
-  const n = target.length;
-  const m = heard.length;
-  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-  for (let i = n - 1; i >= 0; i -= 1) {
-    for (let j = m - 1; j >= 0; j -= 1) {
-      dp[i][j] = nearlySame(target[i], heard[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
-  const hit = new Set();
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (nearlySame(target[i], heard[j]) && dp[i][j] === dp[i + 1][j + 1] + 1) { hit.add(i); i += 1; j += 1; }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) i += 1;
-    else j += 1;
-  }
-  return hit;
-}
-
-function renderMarkedLine(text, lang, hit) {
-  const parts = [];
-  let index = 0;
-  if (NO_SPACES.test(lang)) {
-    for (const c of text) {
-      if (/[\p{L}\p{N}]/u.test(c)) {
-        const span = document.createElement('span');
-        span.className = hit.has(index) ? 'hit' : 'miss';
-        span.textContent = c;
-        parts.push(span);
-        index += 1;
-      } else parts.push(c);
-    }
-  } else {
-    let last = 0;
-    for (const match of text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu)) {
-      if (match.index > last) parts.push(text.slice(last, match.index));
-      const span = document.createElement('span');
-      span.className = hit.has(index) ? 'hit' : 'miss';
-      span.textContent = match[0];
-      parts.push(span);
-      index += 1;
-      last = match.index + match[0].length;
-    }
-    if (last < text.length) parts.push(text.slice(last));
-  }
-  el.shadowLine.replaceChildren(...parts);
-}
-
-// How long you spoke: from the first to the last stretch clearly above the room's own noise
-// (its quietest moments), ignoring single clicks.
-function voicedSeconds(levels) {
-  if (levels.length < 4) return 0;
-  const sorted = levels.map(([, level]) => level).sort((a, b) => a - b);
-  const floor = sorted[Math.floor(sorted.length * 0.15)];
-  const threshold = Math.max(0.006, floor * 2.5);
-  let first = -1;
-  let last = -1;
-  for (let i = 1; i < levels.length; i += 1) {
-    if (levels[i][1] > threshold && levels[i - 1][1] > threshold) {
-      if (first < 0) first = levels[i - 1][0];
-      last = levels[i][0];
-    }
-  }
-  return first < 0 ? 0 : (last - first) / 1000;
-}
-
 function showAttemptResult(attempt) {
   practice.tries += 1;
-  const spoke = voicedSeconds(attempt.levels);
+  const spoke = Speak.voicedSeconds(attempt.levels);
   const speaker = practice.length;
-  const target = lineTokens(practice.line.text, practice.lang);
-  const usedWords = attempt.asr && !attempt.asrError?.match(/network|service-not-allowed|not-allowed|language-not-supported|audio-capture/);
-  let score = null;
-  if (usedWords && target.length) {
-    const hit = matchWords(target, lineTokens(attempt.heard, practice.lang));
-    score = Math.round((100 * hit.size) / target.length);
-    renderMarkedLine(practice.line.text, practice.lang, hit);
+  const usedWords = Speak.wordsUsable({ on: attempt.asr, error: attempt.asrError });
+  const result = usedWords ? Speak.score(practice.line.text, attempt.heard, practice.lang) : null;
+  const score = result?.score ?? null;
+  if (result) {
+    el.shadowLine.replaceChildren(...Speak.markedParts(practice.line.text, practice.lang, result.hit));
     practice.best = Math.max(practice.best ?? 0, score);
   }
   if (!(spoke < 0.3 && !attempt.heard)) recordPractice(score);
   const silent = spoke < 0.3 && !attempt.heard;
   el.shadowScore.textContent = silent ? '—' : score !== null ? `${score}%` : `${spoke.toFixed(1)}s`;
-  el.shadowScore.dataset.level = silent || score === null ? 'none' : score >= 85 ? 'high' : score >= 60 ? 'mid' : 'low';
+  el.shadowScore.dataset.level = silent ? 'none' : Speak.level(score);
   el.shadowVerdict.textContent = silent
     ? 'Didn’t hear you — speak up, or check the microphone'
-    : score === null ? 'Listen back and compare'
-      : score >= 85 ? 'Great — every word landed' : score >= 60 ? 'Close — try the red words again' : 'Keep going — listen once more';
-  const ratio = speaker ? spoke / speaker : 1;
-  const pace = silent ? '' : ratio > 1.3 ? 'a bit slow' : ratio < 0.7 ? 'a bit fast' : 'good pace';
+    : score === null ? 'Listen back and compare' : Speak.verdict(score);
+  const pace = silent ? '' : Speak.pace(spoke, speaker);
   el.shadowPace.textContent = silent ? '' : `You ${spoke.toFixed(1)} s · speaker ${speaker.toFixed(1)} s at 1× · ${pace}`;
   el.shadowPlay.hidden = !practice.lastUrl;
   el.shadowResult.hidden = false;
@@ -4047,7 +3931,7 @@ const review = { count: 0 };
 
 async function refreshReviewCount() {
   try {
-    const all = await api.getAllLocal();
+    const all = await api.getReviewData();
     review.count = globalThis.OneClickReview.dueItems(all).items.length;
   } catch {
     review.count = 0;
@@ -4055,7 +3939,7 @@ async function refreshReviewCount() {
   el.reviewCount.hidden = review.count === 0;
   setText(el.reviewCount, String(review.count));
   el.openLibrary.title = review.count
-    ? `${review.count} note${review.count === 1 ? '' : 's'} to review today — opens the library in review mode`
+    ? `${review.count} to review today — opens the library in review mode`
     : 'All your notes, across every video';
 }
 
@@ -4413,7 +4297,7 @@ async function poll() {
     live = true;
     requestAnimationFrame(animateProgress);
     api.send('flushStats').catch(() => {}).finally(refreshSaved);
-    setInterval(() => { if (api.isConnected()) poll(); }, POLL_MS);
+    setInterval(() => { if (api.isConnected() && !document.hidden) poll(); }, POLL_MS);
   };
 
   // Reload the tab (after an update), then reconnect once it has loaded again.

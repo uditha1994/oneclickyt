@@ -1118,6 +1118,15 @@ if (!globalThis.__oneClickYTContent2) {
     scanTimer = null;
     const hasTiming = settings.blockMinLength > 0 || settings.blockMaxAge > 0 || settings.hideWatched > 0;
     const paused = filterPaused() || (!filterState.matchers.length && !hasTiming && !filterState.highlights.length);
+    // Nothing to filter: clear what's left from earlier and skip the card walk. YouTube changes
+    // the page constantly, so this keeps an unused filter close to free.
+    if (paused) {
+      for (const node of document.querySelectorAll('[data-ocyt-hide], [data-ocyt-mark]')) {
+        node.removeAttribute('data-ocyt-hide');
+        node.removeAttribute('data-ocyt-mark');
+      }
+      return;
+    }
     const seen = new Set();
     for (const el of document.querySelectorAll(CARD_SELECTOR)) {
       // Nested matches (a lockup inside a rich item) are handled by the outer card.
@@ -1125,11 +1134,6 @@ if (!globalThis.__oneClickYTContent2) {
       const host = el.closest(HOST_SELECTOR) || el;
       if (seen.has(host)) continue;
       seen.add(host);
-      if (paused) {
-        if (host.hasAttribute('data-ocyt-hide')) host.removeAttribute('data-ocyt-hide');
-        if (host.hasAttribute('data-ocyt-mark')) host.removeAttribute('data-ocyt-mark');
-        continue;
-      }
       const card = cardInfo(el);
       // YouTube recycles card elements: re-check whenever the content changes.
       const signature = `${filterState.version}|${card.id}|${card.title}|${card.channel}|${card.handle}|${card.duration}|${card.ageDays}|${card.progress}|${location.pathname}`;
