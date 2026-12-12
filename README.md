@@ -1,6 +1,7 @@
-# YouTube Enhancer 🎥
+# OneClickYT
 
-A browser extension to **control YouTube video quality, speed, and more with one click**!
+Control any YouTube video in one click, read and search its transcript, take notes that remember the moment, quiz
+yourself, and review it all later — or send it to Anki, Notion or Obsidian.
 
 ---
 
@@ -188,9 +189,11 @@ Forward 10 seconds, faster / slower and next / previous chapter can be given key
 ---
 
 ## 🖥️ Screenshots
-| Popup UI | Speed Control |
-|----------|---------------|
-| <img src="screenshots/popup.png" width="300"> | <img src="screenshots/extra.png" width="300"> |
+| Controls | Transcript and key points |
+|----------|---------------------------|
+| <img src="store/screenshots/1.png" width="420"> | <img src="store/screenshots/2.png" width="420"> |
+| **Quiz** | **Notes with frames** |
+| <img src="store/screenshots/3.png" width="420"> | <img src="store/screenshots/4.png" width="420"> |
 
 ---
 
